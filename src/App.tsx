@@ -13,6 +13,7 @@ import { PrestigePanel } from './components/PrestigePanel';
 import { PreviewLauncher } from './components/PreviewLauncher';
 import { SkillTreeView } from './components/SkillTreeView';
 import { UpgradesPanel } from './components/UpgradesPanel';
+import { assetUrl } from './lib/assetUrl';
 import { ACHIEVEMENTS, BUILDINGS, SKILLS, UPGRADES } from './game/content';
 import {
   applyAscension,
@@ -879,7 +880,7 @@ function EventHorizonGame() {
         {/* Clean Deep Space Starfield Backdrop */}
         <div className="fixed inset-0 z-0 pointer-events-none">
           <img
-            src="/src/assets/images/star_map_bg_1798382582221.jpg"
+            src={assetUrl('src/assets/images/star_map_bg_1798382582221.jpg')}
             alt=""
             aria-hidden="true"
             referrerPolicy="no-referrer"

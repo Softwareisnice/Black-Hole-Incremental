@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Lock, Maximize2, Minus, Plus, Sparkles } from 'lucide-react';
 import { SKILLS } from '../game/content';
 import { getSkillCost, getSkillRank, isSkillUnlocked } from '../game/engine';
+import { assetUrl } from '../lib/assetUrl';
 import { formatNumber } from '../lib/format';
 import { GameState, NumberFormatMode, SkillBranch, SkillNodeDef } from '../types/game';
 
@@ -140,7 +141,7 @@ export function SkillTreeView({ state, numberFormat, onUnlockSkill }: SkillTreeV
         >
           {/* Star chart backdrop */}
           <img
-            src="/src/assets/images/star_map_bg_1798382582221.jpg"
+            src={assetUrl('src/assets/images/star_map_bg_1798382582221.jpg')}
             alt="Deep-space star map"
             referrerPolicy="no-referrer"
             draggable={false}

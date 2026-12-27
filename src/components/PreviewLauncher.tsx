@@ -1,4 +1,5 @@
 import { ExternalLink } from 'lucide-react';
+import { assetUrl } from '../lib/assetUrl';
 import { BlackHoleCanvas } from './BlackHoleCanvas';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -13,7 +14,7 @@ export function PreviewLauncher({ launchUrl, onPlayInline }: PreviewLauncherProp
       {/* Deep-space backdrop */}
       <div className="fixed inset-0 z-0 pointer-events-none">
         <img
-          src="/src/assets/images/star_map_bg_1798382582221.jpg"
+          src={assetUrl('src/assets/images/star_map_bg_1798382582221.jpg')}
           alt=""
           aria-hidden="true"
           referrerPolicy="no-referrer"

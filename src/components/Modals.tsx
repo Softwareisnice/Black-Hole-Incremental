@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { User } from 'firebase/auth';
 import { Cloud, CloudCheck, Clock, LogIn, LogOut, Trash2, Volume2, VolumeX, X } from 'lucide-react';
+import { assetUrl } from '../lib/assetUrl';
 import { formatDuration, formatNumber, formatPercent } from '../lib/format';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
@@ -342,7 +343,7 @@ export function AccountSettingsModal({
           <div className="flex items-center justify-between gap-3 py-2 border-b border-white/8">
             <div className="flex items-center gap-2.5 min-w-0">
               <img
-                src="/apple-touch-icon.png"
+                src={assetUrl('apple-touch-icon.png')}
                 alt=""
                 aria-hidden="true"
                 className="w-8 h-8 rounded-lg border border-white/10 shrink-0"

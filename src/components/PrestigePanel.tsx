@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowUpRight, RotateCcw, Sparkles } from 'lucide-react';
 import { ASCENSION_BASE_SHARDS, PRESTIGE_BASE_AETHER } from '../game/engine';
+import { assetUrl } from '../lib/assetUrl';
 import { formatMultiplier, formatNumber, formatPercent } from '../lib/format';
 import { DerivedStats, GameState, NumberFormatMode } from '../types/game';
 
@@ -52,7 +53,7 @@ export function PrestigePanel({
       <section className="rounded-2xl bg-[#101726]/95 border border-[#e09f45]/30 overflow-hidden grid grid-cols-1 md:grid-cols-[240px_1fr]">
         <div className="relative bg-[#05070e] flex items-center justify-center p-6 min-h-[220px]">
           <img
-            src="/src/assets/images/singularity_relic_1798382583304.jpg"
+            src={assetUrl('src/assets/images/singularity_relic_1798382583304.jpg')}
             alt="Glowing singularity core with gravitational lensing"
             referrerPolicy="no-referrer"
             className="w-48 h-48 object-contain"

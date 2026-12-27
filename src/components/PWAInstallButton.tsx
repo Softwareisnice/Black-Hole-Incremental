@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Download, Share, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { assetUrl } from '../lib/assetUrl';
 
 interface PWAInstallButtonProps {
   variant?: 'default' | 'subtle';
@@ -44,7 +45,7 @@ export function PWAInstallButton({ variant = 'default' }: PWAInstallButtonProps)
             <div className="flex items-start justify-between gap-3 mb-4">
               <div className="flex items-center gap-3">
                 <img
-                  src="/apple-touch-icon.png"
+                  src={assetUrl('apple-touch-icon.png')}
                   alt="Black Hole Incremental home screen icon"
                   className="w-12 h-12 rounded-xl border border-white/15 shrink-0"
                 />
