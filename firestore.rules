@@ -1,0 +1,183 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isNonNegNumber(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 80));
+    }
+
+    function isValidSettings(s) {
+      return s is map
+        && s.keys().hasAll(['soundEnabled', 'numberFormat', 'particlesEnabled'])
+        && s.keys().hasOnly(['soundEnabled', 'numberFormat', 'particlesEnabled'])
+        && s.soundEnabled is bool
+        && s.particlesEnabled is bool
+        && s.numberFormat is string
+        && s.numberFormat in ['de', 'sci'];
+    }
+
+    function isValidExpedition(exp) {
+      return exp is map
+        && exp.size() <= 5
+        && (
+          exp.size() == 0
+          || (
+            exp.keys().hasAll(['id', 'startedAtMs', 'durationSec'])
+            && exp.keys().hasOnly(['id', 'startedAtMs', 'durationSec'])
+            && exp.id is string && exp.id.size() >= 1 && exp.id.size() <= 64
+            && isNonNegNumber(exp.startedAtMs) && exp.startedAtMs <= 4102444800000
+            && isNonNegNumber(exp.durationSec) && exp.durationSec <= 86400
+          )
+        );
+    }
+
+    function allowedGameSaveKeys() {
+      return [
+        'ownerId',
+        'schemaVersion',
+        'aether',
+        'runAether',
+        'lifetimeAether',
+        'shards',
+        'totalShards',
+        'essence',
+        'totalEssence',
+        'prestigeCount',
+        'ascensionCount',
+        'totalClicks',
+        'totalPlayTimeSec',
+        'goldenStarsClicked',
+        'offlineTotalAether',
+        'buildings',
+        'upgrades',
+        'skills',
+        'achievements',
+        'relics',
+        'autoBuyEnabled',
+        'expedition',
+        'expeditionsCompleted',
+        'settings',
+        'lastSavedAtMs',
+        'createdAt',
+        'updatedAt'
+      ];
+    }
+
+    function isValidGameSave(data) {
+      return data.keys().hasAll(allowedGameSaveKeys())
+        && data.keys().hasOnly(allowedGameSaveKeys())
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10
+        && isNonNegNumber(data.aether)
+        && isNonNegNumber(data.runAether)
+        && isNonNegNumber(data.lifetimeAether)
+        && isNonNegNumber(data.shards)
+        && isNonNegNumber(data.totalShards)
+        && isNonNegNumber(data.essence)
+        && isNonNegNumber(data.totalEssence)
+        && isNonNegNumber(data.prestigeCount)
+        && isNonNegNumber(data.ascensionCount)
+        && isNonNegNumber(data.totalClicks)
+        && isNonNegNumber(data.totalPlayTimeSec)
+        && isNonNegNumber(data.goldenStarsClicked)
+        && isNonNegNumber(data.offlineTotalAether)
+        && isNonNegNumber(data.expeditionsCompleted)
+        && data.buildings is map && data.buildings.size() <= 25
+        && isValidStringList(data.upgrades, 200)
+        && data.skills is map && data.skills.size() <= 60
+        && isValidStringList(data.achievements, 120)
+        && isValidStringList(data.relics, 60)
+        && data.autoBuyEnabled is map && data.autoBuyEnabled.size() <= 25
+        && isValidExpedition(data.expedition)
+        && isValidSettings(data.settings)
+        && isNonNegNumber(data.lastSavedAtMs) && data.lastSavedAtMs <= 4102444800000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /gameSaves/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidGameSave(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidGameSave(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'schemaVersion',
+          'aether',
+          'runAether',
+          'lifetimeAether',
+          'shards',
+          'totalShards',
+          'essence',
+          'totalEssence',
+          'prestigeCount',
+          'ascensionCount',
+          'totalClicks',
+          'totalPlayTimeSec',
+          'goldenStarsClicked',
+          'offlineTotalAether',
+          'buildings',
+          'upgrades',
+          'skills',
+          'achievements',
+          'relics',
+          'autoBuyEnabled',
+          'expedition',
+          'expeditionsCompleted',
+          'settings',
+          'lastSavedAtMs',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid;
+    }
+  }
+}

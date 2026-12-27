@@ -1,0 +1,6 @@
+{
+  "name": "Black Hole Incremental",
+  "description": "Grow your own supermassive black hole in this deep-space incremental game with automatic cloud saves, prestige collapses, an interactive star map skill tree, active abilities, expeditions, artifacts, and offline progression.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

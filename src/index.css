@@ -1,0 +1,178 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Cinzel", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-obsidian: #05070e;
+  --color-slate-deep: #0b101b;
+  --color-slate-panel: #101726;
+  --color-brass: #e09f45;
+  --color-brass-bright: #f2be6b;
+  --color-brass-dim: #8a5e22;
+  --color-copper: #d97a54;
+  --color-celestial: #59c0e6;
+  --color-pearl: #f4efe6;
+  --color-pearl-muted: #98a4b8;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background-color: #05070e;
+    color: #f4efe6;
+    font-family: var(--font-sans);
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Deep subtle procedural starfield overlay (no fake UI chrome) */
+.space-starfield {
+  background-image:
+    radial-gradient(1.2px 1.2px at 14% 22%, rgba(255, 255, 255, 0.72), transparent),
+    radial-gradient(1px 1px at 28% 68%, rgba(200, 226, 255, 0.55), transparent),
+    radial-gradient(1.5px 1.5px at 42% 12%, rgba(255, 232, 190, 0.65), transparent),
+    radial-gradient(1px 1px at 58% 48%, rgba(255, 255, 255, 0.5), transparent),
+    radial-gradient(1.4px 1.4px at 72% 18%, rgba(180, 220, 255, 0.65), transparent),
+    radial-gradient(1px 1px at 84% 74%, rgba(255, 240, 210, 0.6), transparent),
+    radial-gradient(1.2px 1.2px at 91% 33%, rgba(255, 255, 255, 0.55), transparent),
+    radial-gradient(1px 1px at 8% 82%, rgba(210, 230, 255, 0.5), transparent),
+    radial-gradient(1px 1px at 36% 88%, rgba(255, 255, 255, 0.45), transparent),
+    radial-gradient(1.2px 1.2px at 64% 86%, rgba(255, 222, 170, 0.55), transparent),
+    radial-gradient(ellipse 68% 40% at 50% 42%, rgba(224, 159, 69, 0.08), transparent 72%),
+    radial-gradient(ellipse 52% 45% at 78% 24%, rgba(89, 192, 230, 0.07), transparent 72%);
+}
+
+@keyframes float-up {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(0.95);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -18px) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -76px) scale(0.92);
+  }
+}
+
+.animate-float-up {
+  animation: float-up 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  pointer-events: none;
+}
+
+@keyframes core-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes core-spin-reverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.animate-spin-slow {
+  animation: core-spin-slow 56s linear infinite;
+}
+
+.animate-spin-reverse {
+  animation: core-spin-reverse 38s linear infinite;
+}
+
+/* Realistic diagonal comet flights matching their tail orientation */
+@keyframes comet-diag-right {
+  0% {
+    transform: translate(-24vw, -16vh);
+    opacity: 0;
+  }
+  6% {
+    opacity: 1;
+  }
+  92% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(118vw, 94vh);
+    opacity: 0;
+  }
+}
+
+@keyframes comet-diag-left {
+  0% {
+    transform: translate(114vw, -16vh);
+    opacity: 0;
+  }
+  6% {
+    opacity: 1;
+  }
+  92% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-26vw, 94vh);
+    opacity: 0;
+  }
+}
+
+.animate-comet-diag-right {
+  animation: comet-diag-right 10.5s linear forwards;
+}
+
+.animate-comet-diag-left {
+  animation: comet-diag-left 10.5s linear forwards;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: rgba(5, 7, 14, 0.65);
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(224, 159, 69, 0.25);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(224, 159, 69, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin-slow,
+  .animate-spin-reverse,
+  .animate-float-up,
+  .animate-comet-diag-right,
+  .animate-comet-diag-left {
+    animation: none !important;
+  }
+}
