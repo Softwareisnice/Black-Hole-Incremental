@@ -6,6 +6,7 @@ export type GameTab =
   | 'skilltree'
   | 'prestige'
   | 'expedition'
+  | 'online'
   | 'erfolge';
 
 export type SkillBranch = 'origin' | 'kinetik' | 'industrie' | 'chronos' | 'alchemie';

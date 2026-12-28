@@ -16,6 +16,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        injectRegister: 'inline',
         includeAssets: [
           'icon.svg',
           'apple-touch-icon.png',
@@ -28,7 +29,7 @@ export default defineConfig(() => {
           name: 'Black Hole Incremental',
           short_name: 'Black Hole',
           description:
-            'Grow your own supermassive black hole with automatic cloud saves, prestige collapses, a constellation skill tree, active abilities, expeditions, and offline progression.',
+            'Grow your own supermassive black hole with local profiles, save-code backups, prestige collapses, a constellation skill tree, active abilities, expeditions, and offline progression.',
           theme_color: '#05070e',
           background_color: '#05070e',
           display: 'standalone',
@@ -92,8 +93,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

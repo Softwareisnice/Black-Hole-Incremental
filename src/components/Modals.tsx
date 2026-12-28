@@ -1,17 +1,18 @@
 import { useState } from 'react';
-import { User } from 'firebase/auth';
-import { Cloud, CloudCheck, Clock, LogIn, LogOut, Trash2, Volume2, VolumeX, X } from 'lucide-react';
+import { Check, Clock, Download, LogOut, Save, Trash2, Upload, Volume2, VolumeX, X } from 'lucide-react';
 import { assetUrl } from '../lib/assetUrl';
 import { formatDuration, formatNumber, formatPercent } from '../lib/format';
-import { PWAInstallButton } from './PWAInstallButton';
+import { exportSaveCode, LocalUser } from '../lib/localAccounts';
 import {
-  CloudSyncState,
   ExpeditionRewardReport,
   GameSettings,
+  GameState,
   NumberFormatMode,
   OfflineReport,
   RelicRarity,
 } from '../types/game';
+import { AuthForm } from './AuthForm';
+import { PWAInstallButton } from './PWAInstallButton';
 
 const RARITY_LABEL: Record<RelicRarity, string> = {
   gewöhnlich: 'Common',
@@ -20,7 +21,7 @@ const RARITY_LABEL: Record<RelicRarity, string> = {
   legendär: 'Legendary',
 };
 
-/* ---------- Offline Progression Welcome Modal ---------- */
+/* ---------- Offline Progression Modal ---------- */
 export function OfflineModal({
   report,
   numberFormat,
@@ -30,64 +31,53 @@ export function OfflineModal({
   numberFormat: NumberFormatMode;
   onClaim: () => void;
 }) {
+  const totalEarned = report.aetherEarned + report.cometAetherBonus;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#070a10]/80 backdrop-blur-sm">
-      <div className="max-w-md w-full rounded-2xl bg-[#121a28] border border-[#56b4d3]/40 p-7 shadow-2xl">
-        <div className="flex items-center gap-2 text-xs text-[#56b4d3] font-medium mb-2">
+      <div className="max-w-md w-full rounded-2xl bg-[#121a28] border border-[#d4a24c]/40 p-7 shadow-2xl">
+        <div className="flex items-center gap-2 text-xs text-[#e8be6c] mb-2">
           <Clock className="w-4 h-4" />
-          Offline Progression
+          <span>While you were away</span>
         </div>
-        <h2 className="font-display text-2xl font-semibold text-[#f4efe6] mb-2">
+
+        <h2 className="font-display text-2xl font-semibold text-[#f4efe6] mb-1">
           Welcome Back
         </h2>
-        <p className="text-sm text-[#98a4b8] mb-5 leading-relaxed">
-          Your black hole kept growing while you were away for{' '}
-          <strong className="text-[#f4efe6] font-mono-num">{formatDuration(report.elapsedSec)}</strong>
+        <p className="text-sm text-[#9aa4b5] mb-6">
+          Your black hole stayed active for{' '}
+          <strong className="text-[#f4efe6] font-mono-num">
+            {formatDuration(report.cappedSec)}
+          </strong>
           {report.wasCapped && (
-            <span> (capped at {formatDuration(report.cappedSec)})</span>
-          )}{' '}
-          at <strong className="text-[#59c0e6] font-mono-num">{formatPercent(report.efficiency)}</strong> efficiency.
+            <span className="text-[#7e899c]"> (capped at max offline duration)</span>
+          )}
+          .
         </p>
 
-        <div className="space-y-3 rounded-xl bg-[#05070e]/80 border border-white/8 p-4 mb-6 text-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-[#98a4b8]">Mass absorbed</span>
-            <span className="font-mono-num font-semibold text-[#f2be6b]">
-              +{formatNumber(report.aetherEarned, numberFormat)}
-            </span>
+        <div className="rounded-xl bg-[#0b0f17] border border-white/10 p-5 text-center mb-5">
+          <div className="text-xs text-[#9aa4b5] mb-1">Mass Absorbed</div>
+          <div className="font-mono-num text-3xl font-bold text-[#e8be6c]">
+            +{formatNumber(totalEarned, numberFormat)}
           </div>
-
-          {report.cometsFound > 0 && (
-            <div className="flex items-center justify-between">
-              <span className="text-[#9aa4b5]">Comets caught ({report.cometsFound}×)</span>
-              <span className="font-mono-num font-semibold text-[#e8be6c]">
-                +{formatNumber(report.cometAetherBonus, numberFormat)}
-              </span>
-            </div>
-          )}
-
-          {report.welcomeBoostSec > 0 && (
-            <div className="flex items-center justify-between">
-              <span className="text-[#9aa4b5]">Welcome-back boost</span>
-              <span className="font-mono-num text-[#56b4d3]">
-                ×2 for {formatDuration(report.welcomeBoostSec)}
-              </span>
-            </div>
-          )}
-
-          {report.expeditionReady && (
-            <div className="pt-2 border-t border-white/8 text-xs text-[#e8be6c]">
-              Your expedition has returned and is ready to claim in the Expeditions tab!
-            </div>
-          )}
+          <div className="text-xs text-[#7e899c] mt-2 font-mono-num">
+            Efficiency: {formatPercent(report.efficiency)}
+            {report.cometsFound > 0 && ` · ${report.cometsFound} Comets`}
+          </div>
         </div>
+
+        {report.welcomeBoostSec > 0 && (
+          <p className="text-xs text-[#56b4d3] text-center mb-5">
+            Bonus: 2x Welcome Boost active for {Math.round(report.welcomeBoostSec)}s.
+          </p>
+        )}
 
         <button
           type="button"
           onClick={onClaim}
-          className="w-full py-3 rounded-lg bg-[#d4a24c] text-[#0b0f17] font-semibold text-sm hover:bg-[#e8be6c] transition-colors"
+          className="w-full py-3 rounded-lg bg-[#d4a24c] text-[#0b0f17] text-sm font-semibold hover:bg-[#e8be6c] transition-colors"
         >
-          Claim
+          Collect Mass
         </button>
       </div>
     </div>
@@ -106,42 +96,41 @@ export function ExpeditionRewardModal({
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#070a10]/80 backdrop-blur-sm">
-      <div className="max-w-md w-full rounded-2xl bg-[#121a28] border border-[#d4a24c]/45 p-7 shadow-2xl">
-        <div className="text-xs text-[#e8be6c] font-medium mb-1">Expedition Complete</div>
+      <div className="max-w-md w-full rounded-2xl bg-[#121a28] border border-[#56b4d3]/40 p-7 shadow-2xl">
+        <div className="text-xs text-[#56b4d3] mb-1">Expedition Complete</div>
         <h2 className="font-display text-2xl font-semibold text-[#f4efe6] mb-5">
           {report.expeditionName}
         </h2>
 
-        <div className="space-y-3 rounded-xl bg-[#05070e]/80 border border-white/8 p-4 mb-6 text-sm">
-          <div className="flex items-center justify-between">
-            <span className="text-[#98a4b8]">Mass recovered</span>
-            <span className="font-mono-num font-semibold text-[#f4efe6]">
+        <div className="space-y-3 mb-6">
+          <div className="flex items-center justify-between py-2 border-b border-white/10 text-sm">
+            <span className="text-[#9aa4b5]">Mass Earned</span>
+            <span className="font-mono-num font-semibold text-[#e8be6c]">
               +{formatNumber(report.aether, numberFormat)}
             </span>
           </div>
-
           {report.shards > 0 && (
-            <div className="flex items-center justify-between">
-              <span className="text-[#98a4b8]">Singularity Cores</span>
-              <span className="font-mono-num font-semibold text-[#f2be6b]">
+            <div className="flex items-center justify-between py-2 border-b border-white/10 text-sm">
+              <span className="text-[#9aa4b5]">Singularity Cores</span>
+              <span className="font-mono-num font-semibold text-[#56b4d3]">
                 +{formatNumber(report.shards, numberFormat)}
               </span>
             </div>
           )}
-
           {report.relic && (
-            <div className="pt-2.5 border-t border-white/10">
-              <div className="text-xs text-[#59c0e6] mb-0.5">
-                New Artifact ({RARITY_LABEL[report.relic.rarity]})
+            <div className="rounded-lg bg-[#0b0f17] border border-[#d4a24c]/35 p-4 mt-3">
+              <div className="text-xs text-[#e8be6c] mb-1">
+                {report.duplicateRelicShardBonus > 0 ? 'Duplicate Artifact' : 'New Artifact Discovered'} ·{' '}
+                {RARITY_LABEL[report.relic.rarity]}
               </div>
-              <div className="text-base font-semibold text-[#f4efe6]">{report.relic.name}</div>
-              <div className="text-xs text-[#98a4b8] mt-0.5">{report.relic.description}</div>
-            </div>
-          )}
-
-          {report.duplicateRelicShardBonus > 0 && (
-            <div className="text-xs text-[#98a4b8]">
-              All artifacts already discovered (+{report.duplicateRelicShardBonus} bonus Cores).
+              <div className="text-sm font-semibold text-[#f4efe6]">
+                {report.relic.name}
+              </div>
+              <div className="text-xs text-[#9aa4b5] mt-1">
+                {report.duplicateRelicShardBonus > 0
+                  ? `Converted into +${formatNumber(report.duplicateRelicShardBonus, numberFormat)} Singularity Cores.`
+                  : report.relic.description}
+              </div>
             </div>
           )}
         </div>
@@ -149,7 +138,7 @@ export function ExpeditionRewardModal({
         <button
           type="button"
           onClick={onClose}
-          className="w-full py-3 rounded-lg bg-[#d4a24c] text-[#0b0f17] font-semibold text-sm hover:bg-[#e8be6c] transition-colors"
+          className="w-full py-3 rounded-lg bg-[#56b4d3] text-[#0b0f17] text-sm font-semibold hover:bg-[#77c9e4] transition-colors"
         >
           Continue
         </button>
@@ -158,42 +147,60 @@ export function ExpeditionRewardModal({
   );
 }
 
-/* ---------- Cloud Account & Settings Modal ---------- */
+/* ---------- Local Account & Settings Modal ---------- */
 export function AccountSettingsModal({
   user,
-  cloudState,
-  lastCloudSaveAtMs,
-  cloudError,
+  state,
+  lastSaveAtMs,
+  authError,
   settings,
   onClose,
-  onSignIn,
+  onRegister,
+  onLogin,
   onSignOut,
   onSaveNow,
+  onImportSave,
   onUpdateSettings,
   onHardReset,
 }: {
-  user: User | null;
-  cloudState: CloudSyncState;
-  lastCloudSaveAtMs: number | null;
-  cloudError: string | null;
+  user: LocalUser | null;
+  state: GameState;
+  lastSaveAtMs: number | null;
+  authError: string | null;
   settings: GameSettings;
   onClose: () => void;
-  onSignIn: () => void;
+  onRegister: (username: string, password: string) => Promise<void>;
+  onLogin: (username: string, password: string) => Promise<void>;
   onSignOut: () => void;
   onSaveNow: () => void;
+  onImportSave: (rawCode: string) => { ok: boolean; error?: string };
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
   onHardReset: () => void;
 }) {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [importInput, setImportInput] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
 
-  const cloudLabel: Record<CloudSyncState, string> = {
-    guest: 'Saved locally only',
-    connecting: 'Connecting...',
-    loading: 'Loading save...',
-    synced: 'Cloud synced',
-    saving: 'Saving to cloud...',
-    error: 'Cloud error',
-    offline: 'Offline (saved locally)',
+  const handleCopyCode = async () => {
+    const code = exportSaveCode(state);
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 1800);
+    } catch {
+      setImportInput(code);
+    }
+  };
+
+  const handleImport = () => {
+    setImportError(null);
+    const res = onImportSave(importInput);
+    if (!res.ok) {
+      setImportError(res.error || 'Could not load save code.');
+      return;
+    }
+    setImportInput('');
   };
 
   return (
@@ -201,7 +208,7 @@ export function AccountSettingsModal({
       <div className="max-w-lg w-full rounded-2xl bg-[#121a28] border border-white/15 p-6 sm:p-7 shadow-2xl max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between mb-6">
           <h2 className="font-display text-2xl font-semibold text-[#f4efe6]">
-            Cloud Save &amp; Settings
+            Profile &amp; Settings
           </h2>
           <button
             type="button"
@@ -213,43 +220,32 @@ export function AccountSettingsModal({
           </button>
         </div>
 
-        {/* Cloud Save Section */}
+        {/* Local Account Section */}
         <section className="rounded-xl bg-[#0b0f17]/80 border border-white/10 p-5 mb-6">
           <div className="flex items-center gap-2.5 text-sm font-semibold text-[#f4efe6] mb-1">
-            {cloudState === 'synced' ? (
-              <CloudCheck className="w-4 h-4 text-[#56b4d3]" />
-            ) : (
-              <Cloud className="w-4 h-4 text-[#d4a24c]" />
-            )}
-            <span>{cloudLabel[cloudState]}</span>
+            <Save className="w-4 h-4 text-[#d4a24c]" />
+            <span>{user ? 'Saved locally under profile' : 'Saved locally in browser'}</span>
           </div>
 
           {user ? (
             <div className="space-y-3 mt-3">
               <div className="text-xs text-[#9aa4b5]">
                 Signed in as{' '}
-                <strong className="text-[#f4efe6]">{user.displayName || user.email}</strong>
-                {lastCloudSaveAtMs && (
+                <strong className="text-[#f4efe6]">{user.username}</strong>
+                {lastSaveAtMs && (
                   <span className="block mt-1 font-mono-num text-[#7e899c]">
-                    Last saved: {new Date(lastCloudSaveAtMs).toLocaleTimeString('en-US')}
+                    Last saved: {new Date(lastSaveAtMs).toLocaleTimeString('en-US')}
                   </span>
                 )}
               </div>
-
-              {cloudError && (
-                <p className="text-xs text-[#d9845b] bg-[#d9845b]/10 rounded-lg p-2.5">
-                  {cloudError}
-                </p>
-              )}
 
               <div className="flex flex-wrap gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={onSaveNow}
-                  disabled={cloudState === 'saving'}
                   className="px-4 py-2 rounded-lg bg-[#d4a24c] text-[#0b0f17] text-xs font-semibold hover:bg-[#e8be6c] transition-colors"
                 >
-                  {cloudState === 'saving' ? 'Saving...' : 'Save Now'}
+                  Save Now
                 </button>
                 <button
                   type="button"
@@ -262,24 +258,56 @@ export function AccountSettingsModal({
               </div>
             </div>
           ) : (
-            <div className="space-y-3 mt-2">
+            <div className="space-y-3 mt-3">
               <p className="text-xs text-[#9aa4b5] leading-relaxed">
-                Sign in with Google to automatically back up your progress in the cloud and sync across devices.
+                Create a local username &amp; password profile (no Google account or email needed) to keep separate saves on this device.
               </p>
-              {cloudError && (
-                <p className="text-xs text-[#d9845b] bg-[#d9845b]/10 rounded-lg p-2.5">
-                  {cloudError}
-                </p>
-              )}
-              <button
-                type="button"
-                onClick={onSignIn}
-                className="px-5 py-2.5 rounded-lg bg-[#d4a24c] text-[#0b0f17] text-xs font-semibold inline-flex items-center gap-2 hover:bg-[#e8be6c] transition-colors"
-              >
-                <LogIn className="w-4 h-4" />
-                Sign in with Google
-              </button>
+              <AuthForm
+                onRegister={onRegister}
+                onLogin={onLogin}
+                error={authError}
+                compact
+              />
             </div>
+          )}
+        </section>
+
+        {/* Save Code Backup / Transfer */}
+        <section className="rounded-xl bg-[#0b0f17]/80 border border-white/10 p-5 mb-6 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#f4efe6]">Save Code Backup</span>
+            <button
+              type="button"
+              onClick={() => void handleCopyCode()}
+              className="px-3 py-1.5 rounded-lg bg-[#192437] border border-[#e09f45]/40 text-xs font-medium text-[#f2be6b] inline-flex items-center gap-1.5 hover:bg-[#e09f45] hover:text-[#05070e] transition-colors"
+            >
+              {copiedCode ? <Check className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+              {copiedCode ? 'Copied!' : 'Export'}
+            </button>
+          </div>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={importInput}
+              onChange={(e) => {
+                setImportInput(e.target.value);
+                setImportError(null);
+              }}
+              placeholder="Paste BHI1-... code to import"
+              className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#05070e] border border-white/12 text-xs font-mono-num text-[#f4efe6] placeholder:text-[#4e5b73] focus:outline-none focus:border-[#59c0e6]"
+            />
+            <button
+              type="button"
+              onClick={handleImport}
+              disabled={!importInput.trim()}
+              className="px-3.5 py-2 rounded-lg bg-[#59c0e6] text-[#05070e] text-xs font-semibold disabled:opacity-50 inline-flex items-center gap-1.5 shrink-0"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Import
+            </button>
+          </div>
+          {importError && (
+            <p className="text-xs text-[#f09b71]">{importError}</p>
           )}
         </section>
 
@@ -368,7 +396,7 @@ export function AccountSettingsModal({
           ) : (
             <div className="rounded-lg bg-[#d9845b]/12 border border-[#d9845b]/40 p-3.5">
               <p className="text-xs text-[#f4efe6] mb-3">
-                Are you sure you want to permanently delete all progress (including Cores, Skill Tree, and cloud save)?
+                Are you sure you want to permanently delete all progress for this profile (including Cores, Skill Tree, and saved data)?
               </p>
               <div className="flex items-center gap-2">
                 <button

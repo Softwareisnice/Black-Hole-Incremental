@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { Cloud, CloudCheck, CloudOff, Loader2 } from 'lucide-react';
+import { Save, UserCircle2 } from 'lucide-react';
 import { AchievementsPanel } from './components/AchievementsPanel';
 import { ActiveAbilityId, AetherCore, AetherCoreHandle } from './components/AetherCore';
 import { CometEvent } from './components/CometEvent';
@@ -9,6 +8,7 @@ import { ExpeditionsPanel } from './components/ExpeditionsPanel';
 import { BuyMode, GeneratorsPanel } from './components/GeneratorsPanel';
 import { AccountSettingsModal, ExpeditionRewardModal, OfflineModal } from './components/Modals';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { OnlinePanel } from './components/OnlinePanel';
 import { PrestigePanel } from './components/PrestigePanel';
 import { PreviewLauncher } from './components/PreviewLauncher';
 import { SkillTreeView } from './components/SkillTreeView';
@@ -28,19 +28,20 @@ import {
   isSkillUnlocked,
   resolveExpeditionReward,
 } from './game/engine';
+import { formatNumber } from './lib/format';
 import {
   clearLocalSave,
-  deleteCloudSave,
-  loadCloudSave,
+  getActiveLocalUser,
+  importSaveCode,
   loadLocalSave,
+  LocalUser,
+  loginLocalAccount,
+  logoutLocalAccount,
   persistLocalSave,
-  saveCloudState,
-} from './lib/cloudSave';
-import { auth, googleProvider, testConnection } from './lib/firebase';
-import { formatNumber } from './lib/format';
+  registerLocalAccount,
+} from './lib/localAccounts';
 import { sound } from './lib/sound';
 import {
-  CloudSyncState,
   ExpeditionDef,
   ExpeditionRewardReport,
   GameSettings,
@@ -68,6 +69,7 @@ const NAV_TABS: { id: GameTab; label: string }[] = [
   { id: 'skilltree', label: 'Skill Tree' },
   { id: 'prestige', label: 'Collapse' },
   { id: 'expedition', label: 'Expeditions' },
+  { id: 'online', label: 'Profiles' },
   { id: 'erfolge', label: 'Stats' },
 ];
 
@@ -108,7 +110,13 @@ export default function App() {
 }
 
 function EventHorizonGame() {
-  const [state, setState] = useState<GameState>(() => loadLocalSave() || createInitialState());
+  const [user, setUser] = useState<LocalUser | null>(() => getActiveLocalUser());
+  const userRef = useRef<LocalUser | null>(user);
+  userRef.current = user;
+
+  const [state, setState] = useState<GameState>(
+    () => loadLocalSave(getActiveLocalUser()?.id ?? null) || createInitialState()
+  );
   const stateRef = useRef<GameState>(state);
   stateRef.current = state;
 
@@ -136,15 +144,11 @@ function EventHorizonGame() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  // Firebase Auth & Cloud Sync state
-  const [user, setUser] = useState<User | null>(null);
-  const [cloudState, setCloudState] = useState<CloudSyncState>('guest');
+  // Local account save status
   const [lastCloudSaveAtMs, setLastCloudSaveAtMs] = useState<number | null>(null);
   const [cloudError, setCloudError] = useState<string | null>(null);
 
-  const cloudDocExistsRef = useRef(false);
   const dirtyRef = useRef(false);
-  const isSavingRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
   const initialOfflineCheckedRef = useRef(false);
 
@@ -230,51 +234,24 @@ function EventHorizonGame() {
     state.expedition !== null &&
     nowMs >= state.expedition.startedAtMs + state.expedition.durationSec * 1000;
 
-  // Startup connection check
-  useEffect(() => {
-    testConnection().then((online) => {
-      if (!online) setCloudState('offline');
-    });
-  }, []);
-
-  // Cloud save writer helper
+  // Local save writer helper
   const performCloudSave = useCallback(
-    async (silent = true) => {
-      const currentUser = auth.currentUser;
-      if (!currentUser || !currentUser.emailVerified || isSavingRef.current) return;
-      isSavingRef.current = true;
-      if (!silent) setCloudState('saving');
-      setCloudError(null);
-      try {
-        const snapshot = { ...stateRef.current, lastSavedAtMs: Date.now() };
-        persistLocalSave(snapshot);
-        const res = await saveCloudState(currentUser.uid, snapshot, cloudDocExistsRef.current);
-        cloudDocExistsRef.current = res.exists;
-        dirtyRef.current = false;
-        setLastCloudSaveAtMs(res.savedAtMs);
-        setCloudState('synced');
-        if (!silent) {
-          pushToast('Cloud Saved', 'Your progress has been synced.', 'teal');
-        }
-      } catch (err) {
-        setCloudState('error');
-        const msg = err instanceof Error ? err.message : 'Save failed.';
-        if (msg.includes('Quota exceeded')) {
-          setCloudError('Daily cloud save quota reached. Your progress is still saved locally.');
-        } else {
-          setCloudError('Automatic cloud save failed. Progress saved locally.');
-        }
-      } finally {
-        isSavingRef.current = false;
+    (silent = true) => {
+      const now = Date.now();
+      const snapshot = { ...stateRef.current, lastSavedAtMs: now };
+      persistLocalSave(snapshot, userRef.current?.id ?? null);
+      dirtyRef.current = false;
+      setLastCloudSaveAtMs(now);
+      if (!silent) {
+        pushToast('Progress Saved', 'Saved locally in your browser.', 'teal');
       }
     },
     [pushToast]
   );
 
   const scheduleCloudSave = useCallback(
-    (delayMs = 2000) => {
+    (delayMs = 1500) => {
       dirtyRef.current = true;
-      if (!auth.currentUser) return;
       if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = window.setTimeout(() => {
         performCloudSave(true);
@@ -283,10 +260,10 @@ function EventHorizonGame() {
     [performCloudSave]
   );
 
-  // Offline check on initial local boot (for guests)
+  // Offline check on initial boot
   useEffect(() => {
     if (initialOfflineCheckedRef.current) return;
-    const saved = loadLocalSave();
+    const saved = loadLocalSave(userRef.current?.id ?? null);
     if (saved) {
       const report = computeOfflineReport(saved, Date.now());
       if (report) setOfflineReport(report);
@@ -294,95 +271,29 @@ function EventHorizonGame() {
     initialOfflineCheckedRef.current = true;
   }, []);
 
-  // Auth listener & initial cloud hydration
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      if (!nextUser) {
-        cloudDocExistsRef.current = false;
-        setCloudState('guest');
-        setLastCloudSaveAtMs(null);
-        return;
-      }
-
-      setCloudState('loading');
-      setCloudError(null);
-      try {
-        const result = await loadCloudSave(nextUser.uid);
-        cloudDocExistsRef.current = result.exists;
-        if (result.state) {
-          const local = stateRef.current;
-          // Prefer whichever save has significantly more progress, or cloud if timestamps are newer
-          const cloudIsBetter =
-            result.state.lifetimeAether > local.lifetimeAether ||
-            result.state.totalShards > local.totalShards ||
-            result.state.totalEssence > local.totalEssence ||
-            (result.state.lifetimeAether === local.lifetimeAether &&
-              result.state.lastSavedAtMs >= local.lastSavedAtMs);
-
-          if (cloudIsBetter) {
-            setState(result.state);
-            persistLocalSave(result.state);
-            const report = computeOfflineReport(result.state, Date.now());
-            if (report) setOfflineReport(report);
-            pushToast('Cloud Save Loaded', 'Sync complete.', 'teal');
-          } else if (nextUser.emailVerified) {
-            // Local save is ahead — push to cloud!
-            await saveCloudState(nextUser.uid, local, true);
-            pushToast('Local Progress Uploaded', 'Synced to the cloud.', 'teal');
-          }
-          setLastCloudSaveAtMs(Date.now());
-          setCloudState('synced');
-        } else if (nextUser.emailVerified) {
-          // First time signing in — create initial cloud save document
-          const res = await saveCloudState(nextUser.uid, stateRef.current, false);
-          cloudDocExistsRef.current = res.exists;
-          setLastCloudSaveAtMs(res.savedAtMs);
-          setCloudState('synced');
-          pushToast('Cloud Save Enabled', 'Your progress now syncs automatically.', 'teal');
-        } else {
-          setCloudState('error');
-          setCloudError('Please verify your email address to use cloud saves.');
-        }
-      } catch (err) {
-        setCloudState('error');
-        setCloudError('Could not load cloud save.');
-        console.error(err);
-      }
-    });
-    return unsubscribe;
-  }, [pushToast]);
-
-  // Periodic local save (5s) & dirty cloud save (18s)
+  // Periodic local save (5s) and flush on hide/close
   useEffect(() => {
     const localTimer = window.setInterval(() => {
-      const snap = { ...stateRef.current, lastSavedAtMs: Date.now() };
-      persistLocalSave(snap);
+      const now = Date.now();
+      const snap = { ...stateRef.current, lastSavedAtMs: now };
+      persistLocalSave(snap, userRef.current?.id ?? null);
+      dirtyRef.current = false;
+      setLastCloudSaveAtMs(now);
     }, 5000);
-
-    const cloudTimer = window.setInterval(() => {
-      if (auth.currentUser && dirtyRef.current) {
-        performCloudSave(true);
-      }
-    }, 18000);
 
     const flushOnHide = () => {
       const snap = { ...stateRef.current, lastSavedAtMs: Date.now() };
-      persistLocalSave(snap);
-      if (auth.currentUser && dirtyRef.current && document.visibilityState === 'hidden') {
-        performCloudSave(true);
-      }
+      persistLocalSave(snap, userRef.current?.id ?? null);
     };
 
     document.addEventListener('visibilitychange', flushOnHide);
     window.addEventListener('pagehide', flushOnHide);
     return () => {
       window.clearInterval(localTimer);
-      window.clearInterval(cloudTimer);
       document.removeEventListener('visibilitychange', flushOnHide);
       window.removeEventListener('pagehide', flushOnHide);
     };
-  }, [performCloudSave]);
+  }, []);
 
   // Main fixed 100ms game tick loop (pure state updater)
   useEffect(() => {
@@ -776,7 +687,7 @@ function EventHorizonGame() {
     const res = resolveExpeditionReward(stateRef.current);
     if (!res.report) return;
     setState(res.updated);
-    persistLocalSave(res.updated);
+    persistLocalSave(res.updated, userRef.current?.id ?? null);
     setExpeditionReport(res.report);
     sound.playSkillUnlock();
     scheduleCloudSave(1000);
@@ -813,24 +724,62 @@ function EventHorizonGame() {
     scheduleCloudSave(1500);
   };
 
-  const handleSignIn = async () => {
+  const handleRegister = async (username: string, password: string) => {
     setCloudError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      setCloudError('Sign-in was canceled or failed.');
-      console.error(err);
+    const res = await registerLocalAccount(username, password);
+    if (!res.user) {
+      setCloudError(res.error || 'Could not create profile.');
+      return;
     }
+    const snap = { ...stateRef.current, lastSavedAtMs: Date.now() };
+    persistLocalSave(snap, res.user.id);
+    setUser(res.user);
+    setLastCloudSaveAtMs(snap.lastSavedAtMs);
+    pushToast('Profile Created', `Welcome, ${res.user.username}!`, 'teal');
   };
 
-  const handleSignOut = async () => {
-    await signOut(auth);
-    pushToast('Signed Out', 'Progress continues to save locally.', 'teal');
+  const handleLogin = async (username: string, password: string) => {
+    setCloudError(null);
+    const res = await loginLocalAccount(username, password);
+    if (!res.user) {
+      setCloudError(res.error || 'Invalid username or password.');
+      return;
+    }
+    const loaded = loadLocalSave(res.user.id) || createInitialState();
+    setUser(res.user);
+    setState(loaded);
+    setLastCloudSaveAtMs(Date.now());
+    const report = computeOfflineReport(loaded, Date.now());
+    if (report) setOfflineReport(report);
+    pushToast('Signed In', `Welcome back, ${res.user.username}!`, 'teal');
   };
 
-  const handleHardReset = async () => {
+  const handleSignOut = () => {
+    const snap = { ...stateRef.current, lastSavedAtMs: Date.now() };
+    persistLocalSave(snap, userRef.current?.id ?? null);
+    logoutLocalAccount();
+    setUser(null);
+    const guestSave = loadLocalSave(null) || createInitialState();
+    setState(guestSave);
+    pushToast('Signed Out', 'Switched back to guest save.', 'teal');
+  };
+
+  const handleImportSave = (rawCode: string): { ok: boolean; error?: string } => {
+    const res = importSaveCode(rawCode);
+    if (!res.state) {
+      return { ok: false, error: res.error };
+    }
+    const imported = { ...res.state, lastSavedAtMs: Date.now() };
+    setState(imported);
+    persistLocalSave(imported, userRef.current?.id ?? null);
+    setLastCloudSaveAtMs(imported.lastSavedAtMs);
+    pushToast('Save Loaded', 'Your imported progress is now active.', 'teal');
+    return { ok: true };
+  };
+
+  const handleHardReset = () => {
     const fresh = createInitialState();
-    clearLocalSave();
+    clearLocalSave(userRef.current?.id ?? null);
     setState(fresh);
     setComboFill(0);
     setOverdriveTimeLeft(0);
@@ -838,41 +787,18 @@ function EventHorizonGame() {
     setWelcomeBoostTimeLeft(0);
     setTimeWarpLeft(0);
     setAbilityCooldowns({ pulse: 0, warp: 0, surge: 0 });
-    if (auth.currentUser && auth.currentUser.emailVerified) {
-      try {
-        await deleteCloudSave(auth.currentUser.uid);
-        cloudDocExistsRef.current = false;
-        setLastCloudSaveAtMs(null);
-      } catch (err) {
-        console.error(err);
-      }
-    }
+    setLastCloudSaveAtMs(null);
     pushToast('Progress Reset', 'A new cycle begins.', 'warn');
   };
 
   const cloudButtonIcon = () => {
-    if (cloudState === 'saving' || cloudState === 'loading') {
-      return <Loader2 className="w-3.5 h-3.5 animate-spin" />;
+    if (user) {
+      return <Save className="w-3.5 h-3.5 text-[#56b4d3]" />;
     }
-    if (cloudState === 'synced') {
-      return <CloudCheck className="w-3.5 h-3.5 text-[#56b4d3]" />;
-    }
-    if (cloudState === 'error' || cloudState === 'offline') {
-      return <CloudOff className="w-3.5 h-3.5 text-[#d9845b]" />;
-    }
-    return <Cloud className="w-3.5 h-3.5" />;
+    return <UserCircle2 className="w-3.5 h-3.5" />;
   };
 
-  const cloudButtonLabel =
-    cloudState === 'saving'
-      ? 'Saving'
-      : cloudState === 'synced'
-        ? 'Cloud Synced'
-        : cloudState === 'loading'
-          ? 'Loading'
-          : user
-            ? 'Cloud'
-            : 'Sign In';
+  const cloudButtonLabel = user ? user.username : 'Account';
 
   return (
     <ErrorBoundary>
@@ -1098,6 +1024,20 @@ function EventHorizonGame() {
             />
           )}
 
+          {activeTab === 'online' && (
+            <OnlinePanel
+              user={user}
+              state={state}
+              numberFormat={state.settings.numberFormat}
+              authError={cloudError}
+              onRegister={handleRegister}
+              onLogin={handleLogin}
+              onSignOut={handleSignOut}
+              onImportSave={handleImportSave}
+              onToast={pushToast}
+            />
+          )}
+
           {activeTab === 'erfolge' && (
             <AchievementsPanel
               state={state}
@@ -1109,7 +1049,7 @@ function EventHorizonGame() {
 
         {/* Quiet Footer */}
         <footer className="relative z-10 border-t border-white/6 py-4 px-6 text-center text-xs text-[#6f7a8e]">
-          Black Hole Incremental · Progress saves {user ? 'automatically to the cloud & locally' : 'locally in your browser'}
+          Black Hole Incremental · Progress saves automatically in your browser
         </footer>
 
         <OfflineIndicator />
@@ -1155,14 +1095,16 @@ function EventHorizonGame() {
         {settingsOpen && (
           <AccountSettingsModal
             user={user}
-            cloudState={cloudState}
-            lastCloudSaveAtMs={lastCloudSaveAtMs}
-            cloudError={cloudError}
+            state={state}
+            lastSaveAtMs={lastCloudSaveAtMs}
+            authError={cloudError}
             settings={state.settings}
             onClose={() => setSettingsOpen(false)}
-            onSignIn={handleSignIn}
+            onRegister={handleRegister}
+            onLogin={handleLogin}
             onSignOut={handleSignOut}
             onSaveNow={() => performCloudSave(false)}
+            onImportSave={handleImportSave}
             onUpdateSettings={handleUpdateSettings}
             onHardReset={handleHardReset}
           />
