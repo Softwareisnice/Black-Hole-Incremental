@@ -136,6 +136,30 @@ export function AchievementsPanel({ state, derived, numberFormat }: Achievements
               {state.relics.length}
             </div>
           </div>
+          <div>
+            <div className="text-xs text-[#7e899c]">Critical Clicks</div>
+            <div className="font-mono-num text-[#ffe5a3] font-medium mt-0.5">
+              {formatNumber(state.totalCrits, numberFormat)}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-[#7e899c]">Highest Single Click</div>
+            <div className="font-mono-num text-[#f2be6b] font-medium mt-0.5">
+              {formatNumber(state.highestClickGain, numberFormat)}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-[#7e899c]">Click Share of Mass/s</div>
+            <div className="font-mono-num text-[#59c0e6] font-medium mt-0.5">
+              {(derived.clickApsRatio * 100).toFixed(1)}% / click
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-[#7e899c]">Challenges Completed</div>
+            <div className="font-mono-num text-[#f4efe6] font-medium mt-0.5">
+              {state.completedChallenges.length} / 5
+            </div>
+          </div>
         </div>
       </section>
     </div>

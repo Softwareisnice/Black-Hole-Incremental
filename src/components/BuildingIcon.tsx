@@ -1,11 +1,13 @@
 import {
   Activity,
   Aperture,
+  Atom,
   Clock,
   Compass,
   Flame,
   Gauge,
   Globe,
+  Infinity as InfinityIcon,
   Layers,
   Magnet,
   Music,
@@ -13,6 +15,8 @@ import {
   Orbit,
   Sparkles,
   Sun,
+  Telescope,
+  Waves,
   Wind,
   Zap,
 } from 'lucide-react';
@@ -58,5 +62,13 @@ export function BuildingIcon({
       return <Magnet className={className} />;
     case 'omega':
       return <Aperture className={className} />;
+    case 'hypervoid':
+      return <Atom className={className} />;
+    case 'multiverse':
+      return <Waves className={className} />;
+    case 'chronocore':
+      return <Telescope className={className} />;
+    case 'horizon':
+      return <InfinityIcon className={className} />;
   }
 }

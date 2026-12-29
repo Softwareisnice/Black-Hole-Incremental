@@ -11,6 +11,7 @@ interface BlackHoleCanvasProps {
   isBoosted: boolean;
   hasCometBuff: boolean;
   isTimeWarp?: boolean;
+  rhythmLevel?: number;
   size?: number;
   particlesEnabled?: boolean;
 }
@@ -42,12 +43,34 @@ interface Shockwave {
 
 export const BlackHoleCanvas = forwardRef<BlackHoleCanvasHandle, BlackHoleCanvasProps>(
   function BlackHoleCanvas(
-    { growth, isBoosted, hasCometBuff, isTimeWarp = false, size = 264, particlesEnabled = true },
+    {
+      growth,
+      isBoosted,
+      hasCometBuff,
+      isTimeWarp = false,
+      rhythmLevel = 0,
+      size = 264,
+      particlesEnabled = true,
+    },
     ref
   ) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
-    const propsRef = useRef({ growth, isBoosted, hasCometBuff, isTimeWarp, particlesEnabled });
-    propsRef.current = { growth, isBoosted, hasCometBuff, isTimeWarp, particlesEnabled };
+    const propsRef = useRef({
+      growth,
+      isBoosted,
+      hasCometBuff,
+      isTimeWarp,
+      rhythmLevel,
+      particlesEnabled,
+    });
+    propsRef.current = {
+      growth,
+      isBoosted,
+      hasCometBuff,
+      isTimeWarp,
+      rhythmLevel,
+      particlesEnabled,
+    };
 
     const pulseRef = useRef(0);
     const shockwavesRef = useRef<Shockwave[]>([]);
@@ -165,9 +188,19 @@ export const BlackHoleCanvas = forwardRef<BlackHoleCanvasHandle, BlackHoleCanvas
         const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
         lastTime = now;
 
-        const { growth: g, isBoosted: boost, hasCometBuff: cometBuff, isTimeWarp: warp } = propsRef.current;
+        const {
+          growth: g,
+          isBoosted: boost,
+          hasCometBuff: cometBuff,
+          isTimeWarp: warp,
+          rhythmLevel: rhythm,
+        } = propsRef.current;
         const speedMult =
-          (boost ? 2.15 : 1) * (cometBuff ? 1.35 : 1) * (warp ? 1.75 : 1) * (reduceMotion ? 0.15 : 1);
+          (boost ? 2.15 : 1) *
+          (cometBuff ? 1.35 : 1) *
+          (warp ? 1.75 : 1) *
+          (1 + Math.max(0, Math.min(1, rhythm)) * 0.95) *
+          (reduceMotion ? 0.15 : 1);
         phase += dt * speedMult;
 
         // Strictly bounded event horizon inside fixed canvas container
@@ -423,9 +456,9 @@ export const BlackHoleCanvas = forwardRef<BlackHoleCanvasHandle, BlackHoleCanvas
           : boost
             ? 'rgba(255, 247, 224, 0.95)'
             : 'rgba(255, 225, 165, 0.85)';
-        ctx.lineWidth = boost || warp ? 2.5 : 1.75;
-        ctx.shadowColor = warp ? '#59c0e6' : boost ? '#f2be6b' : '#e09f45';
-        ctx.shadowBlur = boost || warp ? 15 : 9;
+        ctx.lineWidth = boost || warp ? 2.5 : 1.75 + rhythm * 1.1;
+        ctx.shadowColor = warp ? '#59c0e6' : boost || rhythm > 0.35 ? '#f2be6b' : '#e09f45';
+        ctx.shadowBlur = (boost || warp ? 15 : 9) + rhythm * 10;
         ctx.beginPath();
         ctx.arc(cx, cy, hr + 0.6, 0, Math.PI * 2);
         ctx.stroke();

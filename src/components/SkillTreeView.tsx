@@ -18,6 +18,7 @@ const BRANCH_META: Record<SkillBranch, { label: string; color: string; glow: str
   industrie: { label: 'Accretion', color: '#d97a54', glow: 'rgba(217,122,84,0.55)' },
   chronos: { label: 'Time Dilation', color: '#59c0e6', glow: 'rgba(89,192,230,0.55)' },
   alchemie: { label: 'Singularity', color: '#e6c3b5', glow: 'rgba(230,195,181,0.55)' },
+  faehigkeiten: { label: 'Abilities', color: '#c49bff', glow: 'rgba(196,155,255,0.6)' },
 };
 
 export function SkillTreeView({ state, numberFormat, onUnlockSkill }: SkillTreeViewProps) {
@@ -39,7 +40,9 @@ export function SkillTreeView({ state, numberFormat, onUnlockSkill }: SkillTreeV
   const selUnlocked = isSkillUnlocked(state, selectedSkill);
   const selIsMax = selRank >= selectedSkill.maxRank;
   const selCost = selIsMax ? 0 : getSkillCost(selectedSkill, selRank);
-  const canAfford = selUnlocked && !selIsMax && state.shards >= selCost;
+  const selUsesEssence = selectedSkill.currency === 'essence';
+  const selCurrencyBalance = selUsesEssence ? state.essence : state.shards;
+  const canAfford = selUnlocked && !selIsMax && selCurrencyBalance >= selCost;
 
   const totalRanks = useMemo(
     () => Object.values(state.skills).reduce((sum, r) => sum + r, 0),
@@ -114,13 +117,24 @@ export function SkillTreeView({ state, numberFormat, onUnlockSkill }: SkillTreeV
           </p>
         </div>
 
-        <div className="flex items-center gap-4 text-sm font-mono-num">
+        <div className="flex flex-wrap items-center gap-4 text-sm font-mono-num">
           <div>
-            <span className="text-[#98a4b8] mr-1.5 font-sans text-xs">Available:</span>
+            <span className="text-[#98a4b8] mr-1.5 font-sans text-xs">Cores:</span>
             <span className="text-[#f2be6b] font-semibold">
-              {formatNumber(state.shards, numberFormat)} Cores
+              {formatNumber(state.shards, numberFormat)}
             </span>
           </div>
+          {state.essence > 0 && (
+            <>
+              <span aria-hidden="true" className="text-[#4f596b]">·</span>
+              <div>
+                <span className="text-[#98a4b8] mr-1.5 font-sans text-xs">Essence:</span>
+                <span className="text-[#59c0e6] font-semibold">
+                  {formatNumber(state.essence, numberFormat)}
+                </span>
+              </div>
+            </>
+          )}
           <span aria-hidden="true" className="text-[#4f596b]">·</span>
           <div>
             <span className="text-[#9aa4b5] mr-1.5 font-sans text-xs">Ranks:</span>
@@ -161,6 +175,9 @@ export function SkillTreeView({ state, numberFormat, onUnlockSkill }: SkillTreeV
           <div className="absolute bottom-4 right-4 text-xs font-display tracking-wider text-[#e6c3b5]/85 pointer-events-none">
             Singularity
           </div>
+          <div className="absolute top-4 left-1/2 -translate-x-1/2 text-xs font-display tracking-wider text-[#c49bff]/90 pointer-events-none">
+            Abilities
+          </div>
 
           {/* Zoom Controls */}
           <div className="absolute top-12 right-4 z-10 flex flex-col gap-1.5">
@@ -198,7 +215,7 @@ export function SkillTreeView({ state, numberFormat, onUnlockSkill }: SkillTreeV
               transformOrigin: 'center center',
             }}
           >
-            <svg viewBox="0 0 1000 720" className="w-full h-full max-w-[1000px]">
+            <svg viewBox="0 0 1000 760" className="w-full h-full max-w-[1000px]">
               {/* Connection Lines */}
               {edges.map(({ from, to, active, reachable }) => {
                 const branchColor = BRANCH_META[to.branch].color;
@@ -225,7 +242,8 @@ export function SkillTreeView({ state, numberFormat, onUnlockSkill }: SkillTreeV
                 const isSelected = selectedId === s.id;
                 const meta = BRANCH_META[s.branch];
                 const nextCost = isMax ? 0 : getSkillCost(s, rank);
-                const affordable = unlocked && !isMax && state.shards >= nextCost;
+                const nodeBalance = s.currency === 'essence' ? state.essence : state.shards;
+                const affordable = unlocked && !isMax && nodeBalance >= nextCost;
                 const radius = s.id === 'origin' ? 32 : s.isKeystone ? 27 : 22;
 
                 return (
@@ -397,8 +415,13 @@ export function SkillTreeView({ state, numberFormat, onUnlockSkill }: SkillTreeV
               <>
                 <div className="flex items-center justify-between text-xs text-[#9aa4b5] mb-2.5">
                   <span>Cost</span>
-                  <span className="font-mono-num text-[#f4efe6] font-semibold">
-                    {formatNumber(selCost, numberFormat)} Singularity Cores
+                  <span
+                    className={`font-mono-num font-semibold ${
+                      selUsesEssence ? 'text-[#59c0e6]' : 'text-[#f4efe6]'
+                    }`}
+                  >
+                    {formatNumber(selCost, numberFormat)}{' '}
+                    {selUsesEssence ? 'Quasar Essence' : 'Singularity Cores'}
                   </span>
                 </div>
                 <button

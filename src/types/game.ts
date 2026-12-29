@@ -9,7 +9,13 @@ export type GameTab =
   | 'online'
   | 'erfolge';
 
-export type SkillBranch = 'origin' | 'kinetik' | 'industrie' | 'chronos' | 'alchemie';
+export type SkillBranch =
+  | 'origin'
+  | 'kinetik'
+  | 'industrie'
+  | 'chronos'
+  | 'alchemie'
+  | 'faehigkeiten';
 
 export type RelicRarity = 'gewöhnlich' | 'selten' | 'episch' | 'legendär';
 
@@ -30,13 +36,15 @@ export interface GameState {
   aether: number;
   runAether: number;
   lifetimeAether: number;
-  shards: number; // Astralkristalle (Tier 1 Prestige currency)
+  shards: number; // Singularity Cores (Tier 1 Prestige currency)
   totalShards: number;
-  essence: number; // Sternenessenz (Tier 2 Ascension currency)
+  essence: number; // Quasar Essence (Tier 2 Ascension currency)
   totalEssence: number;
   prestigeCount: number;
   ascensionCount: number;
   totalClicks: number;
+  totalCrits: number;
+  highestClickGain: number;
   totalPlayTimeSec: number;
   goldenStarsClicked: number;
   offlineTotalAether: number;
@@ -45,6 +53,8 @@ export interface GameState {
   skills: Record<string, number>;
   achievements: string[];
   relics: string[];
+  completedChallenges: string[];
+  activeChallengeId: string | null;
   autoBuyEnabled: Record<string, boolean>;
   expedition: ActiveExpedition | null;
   expeditionsCompleted: number;
@@ -77,7 +87,11 @@ export interface BuildingDef {
     | 'supercluster'
     | 'filament'
     | 'attractor'
-    | 'omega';
+    | 'omega'
+    | 'hypervoid'
+    | 'multiverse'
+    | 'chronocore'
+    | 'horizon';
 }
 
 export type UpgradeCategory = 'klick' | 'werk' | 'synergie' | 'global';
@@ -100,7 +114,7 @@ export interface UpgradeDef {
     targetBuildingId: string | 'global' | 'click';
     bonusPerUnit: number;
   };
-  retainOnPrestigeRank?: number; // kept if skill 'keep_memory' >= rank
+  retainOnPrestigeRank?: number; // kept if skill 'alc_memory' >= rank
 }
 
 export interface SkillNodeDef {
@@ -136,6 +150,7 @@ export interface RelicDef {
   effect: {
     globalMult?: number;
     clickMult?: number;
+    clickApsRatio?: number;
     offlineEff?: number;
     shardGain?: number;
     costDiscount?: number;
@@ -159,6 +174,31 @@ export interface ExpeditionDef {
   color: string;
 }
 
+export interface ChallengeDef {
+  id: string;
+  name: string;
+  tagline: string;
+  restrictionLabel: string;
+  rewardLabel: string;
+  goalRunMass: number;
+  unlockPrestigeCount: number;
+  restriction: {
+    costMult?: number;
+    sourceOutputMult?: number;
+    disablePassiveBuffs?: boolean;
+    maxUnitsPerBuilding?: number;
+  };
+  reward: {
+    globalMultBonus?: number;
+    clickApsBonus?: number;
+    critMultBonus?: number;
+    costDiscountBonus?: number;
+    shardGainBonus?: number;
+    essenceGainBonus?: number;
+    achBonusExtra?: number;
+  };
+}
+
 export interface OfflineReport {
   elapsedSec: number;
   cappedSec: number;
@@ -179,14 +219,37 @@ export interface ExpeditionRewardReport {
   duplicateRelicShardBonus: number;
 }
 
+export interface CutsceneData {
+  type: 'collapse' | 'ascension';
+  rewardAmount: number;
+  cycleNumber: number;
+  completedChallengeName?: string;
+  completedChallengeReward?: string;
+}
+
 export interface DerivedStats {
   aps: number;
   apsBase: number;
   clickPower: number;
+  clickApsRatio: number;
+  clickCritCooldownShaveSec: number;
+  rhythmMaxMultiplier: number;
+  rhythmDecayRate: number;
   critChance: number;
   critMultiplier: number;
   overdriveDurationSec: number;
   overdriveMultiplier: number;
+  hawkingSurgeDurationSec: number;
+  hawkingSurgeMultiplier: number;
+  eclipseDurationSec: number;
+  eclipseMultiplier: number;
+  novaSecondsReward: number;
+  riftSecondsReward: number;
+  hasNovaAbility: boolean;
+  hasEclipseAbility: boolean;
+  hasRiftAbility: boolean;
+  hasSovereignKeystone: boolean;
+  buffDurationMult: number;
   comboGainPerClick: number;
   globalMultiplier: number;
   shardPassiveBonusPct: number;
@@ -194,7 +257,15 @@ export interface DerivedStats {
   relicMultiplier: number;
   skillMultiplier: number;
   essenceMultiplier: number;
-  buildingOutputs: Record<string, { perUnit: number; total: number; milestoneMult: number; nextMilestone: number | null }>;
+  challengeGlobalMult: number;
+  activeChallenge: ChallengeDef | null;
+  challengeCostMult: number;
+  challengeMaxUnitsPerBuilding: number | null;
+  challengeDisablesPassiveBuffs: boolean;
+  buildingOutputs: Record<
+    string,
+    { perUnit: number; total: number; milestoneMult: number; nextMilestone: number | null }
+  >;
   costDiscountMult: number;
   offlineCapSec: number;
   offlineEfficiency: number;
@@ -203,7 +274,7 @@ export interface DerivedStats {
   cometFreqMult: number;
   cometRewardMult: number;
   expeditionSpeedMult: number;
-  autoBuyMaxTier: number; // 0 = none, 6 = first 6, 16 = all 16
+  autoBuyMaxTier: number; // 0 = none, 6 = first 6, 20 = all 20
   abilityCooldownMult: number;
   abilityPowerMult: number;
   pendingShards: number;
@@ -218,12 +289,3 @@ export interface DerivedStats {
   offlineCountsForPrestige: boolean;
   solarisKeystone: boolean;
 }
-
-export type CloudSyncState =
-  | 'guest'
-  | 'connecting'
-  | 'loading'
-  | 'synced'
-  | 'saving'
-  | 'error'
-  | 'offline';

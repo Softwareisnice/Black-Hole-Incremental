@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Save, UserCircle2 } from 'lucide-react';
 import { AchievementsPanel } from './components/AchievementsPanel';
 import { ActiveAbilityId, AetherCore, AetherCoreHandle } from './components/AetherCore';
+import { AdminPanel } from './components/AdminPanel';
 import { CometEvent } from './components/CometEvent';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExpeditionsPanel } from './components/ExpeditionsPanel';
@@ -11,10 +12,11 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { OnlinePanel } from './components/OnlinePanel';
 import { PrestigePanel } from './components/PrestigePanel';
 import { PreviewLauncher } from './components/PreviewLauncher';
+import { RebirthCutscene } from './components/RebirthCutscene';
 import { SkillTreeView } from './components/SkillTreeView';
 import { UpgradesPanel } from './components/UpgradesPanel';
 import { assetUrl } from './lib/assetUrl';
-import { ACHIEVEMENTS, BUILDINGS, SKILLS, UPGRADES } from './game/content';
+import { ACHIEVEMENTS, BUILDINGS, CHALLENGES, RELICS, SKILLS, UPGRADES } from './game/content';
 import {
   applyAscension,
   applyPrestige,
@@ -23,10 +25,12 @@ import {
   computeDerivedStats,
   computeOfflineReport,
   createInitialState,
+  getCompletableChallenge,
   getSkillCost,
   getSkillRank,
   isSkillUnlocked,
   resolveExpeditionReward,
+  startChallengeRun,
 } from './game/engine';
 import { formatNumber } from './lib/format';
 import {
@@ -42,6 +46,7 @@ import {
 } from './lib/localAccounts';
 import { sound } from './lib/sound';
 import {
+  CutsceneData,
   ExpeditionDef,
   ExpeditionRewardReport,
   GameSettings,
@@ -126,7 +131,10 @@ function EventHorizonGame() {
 
   // Active temporary mechanics (not persisted)
   const [comboFill, setComboFill] = useState(0);
+  const [rhythmHeat, setRhythmHeat] = useState(0);
   const [overdriveTimeLeft, setOverdriveTimeLeft] = useState(0);
+  const [hawkingSurgeLeft, setHawkingSurgeLeft] = useState(0);
+  const [eclipseLeft, setEclipseLeft] = useState(0);
   const [cometBuffTimeLeft, setCometBuffTimeLeft] = useState(0);
   const [welcomeBoostTimeLeft, setWelcomeBoostTimeLeft] = useState(0);
   const [timeWarpLeft, setTimeWarpLeft] = useState(0);
@@ -134,19 +142,26 @@ function EventHorizonGame() {
     pulse: 0,
     warp: 0,
     surge: 0,
+    nova: 0,
+    eclipse: 0,
+    rift: 0,
   });
   const [comet, setComet] = useState<GoldenComet | null>(null);
+  const [cutscene, setCutscene] = useState<CutsceneData | null>(null);
   const coreRef = useRef<AetherCoreHandle | null>(null);
 
   // Modals & notifications
   const [offlineReport, setOfflineReport] = useState<OfflineReport | null>(null);
   const [expeditionReport, setExpeditionReport] = useState<ExpeditionRewardReport | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const titleTapRef = useRef<{ count: number; lastMs: number }>({ count: 0, lastMs: 0 });
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   // Local account save status
-  const [lastCloudSaveAtMs, setLastCloudSaveAtMs] = useState<number | null>(null);
-  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [lastLocalSaveAtMs, setLastLocalSaveAtMs] = useState<number | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const dirtyRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
@@ -155,13 +170,21 @@ function EventHorizonGame() {
   // Ref mirrors for tick loop
   const overdriveRef = useRef(overdriveTimeLeft);
   overdriveRef.current = overdriveTimeLeft;
+  const hawkingSurgeRef = useRef(hawkingSurgeLeft);
+  hawkingSurgeRef.current = hawkingSurgeLeft;
+  const eclipseRef = useRef(eclipseLeft);
+  eclipseRef.current = eclipseLeft;
   const cometBuffRef = useRef(cometBuffTimeLeft);
   cometBuffRef.current = cometBuffTimeLeft;
   const welcomeRef = useRef(welcomeBoostTimeLeft);
   welcomeRef.current = welcomeBoostTimeLeft;
   const timeWarpRef = useRef(timeWarpLeft);
   timeWarpRef.current = timeWarpLeft;
+  const rhythmHeatRef = useRef(rhythmHeat);
+  rhythmHeatRef.current = rhythmHeat;
   const cometFreqRef = useRef(1);
+  const cutsceneRef = useRef<CutsceneData | null>(null);
+  cutsceneRef.current = cutscene;
 
   const pushToast = useCallback(
     (title: string, subtitle?: string, tone: Toast['tone'] = 'gold') => {
@@ -179,31 +202,49 @@ function EventHorizonGame() {
     sound.setEnabled(state.settings.soundEnabled);
   }, [state.settings.soundEnabled]);
 
-  // Compute active buff multiplier
-  const baseDerivedForBuff = useMemo(() => computeDerivedStats(state, 1), [state]);
+  // Compute active buff & Gravity Rhythm multipliers
+  const baseDerivedForBuff = useMemo(() => computeDerivedStats(state, 1, 1), [state]);
+  const rhythmMultiplier = useMemo(() => {
+    return 1 + rhythmHeat * (baseDerivedForBuff.rhythmMaxMultiplier - 1);
+  }, [baseDerivedForBuff.rhythmMaxMultiplier, rhythmHeat]);
+
   const activeBuffMult = useMemo(() => {
+    if (baseDerivedForBuff.challengeDisablesPassiveBuffs) return 1;
     let m = 1;
     if (overdriveTimeLeft > 0) m *= baseDerivedForBuff.overdriveMultiplier;
+    if (hawkingSurgeLeft > 0) m *= baseDerivedForBuff.hawkingSurgeMultiplier;
+    if (eclipseLeft > 0) m *= baseDerivedForBuff.eclipseMultiplier;
     if (cometBuffTimeLeft > 0) m *= 3;
     if (welcomeBoostTimeLeft > 0) m *= 2;
     if (timeWarpLeft > 0) m *= 3;
     return m;
   }, [
+    baseDerivedForBuff.challengeDisablesPassiveBuffs,
+    baseDerivedForBuff.eclipseMultiplier,
+    baseDerivedForBuff.hawkingSurgeMultiplier,
     baseDerivedForBuff.overdriveMultiplier,
     cometBuffTimeLeft,
+    eclipseLeft,
+    hawkingSurgeLeft,
     overdriveTimeLeft,
     timeWarpLeft,
     welcomeBoostTimeLeft,
   ]);
 
-  const derived = useMemo(() => computeDerivedStats(state, activeBuffMult), [state, activeBuffMult]);
+  const derived = useMemo(
+    () => computeDerivedStats(state, activeBuffMult, eclipseLeft > 0 ? baseDerivedForBuff.rhythmMaxMultiplier : rhythmMultiplier),
+    [state, activeBuffMult, eclipseLeft, baseDerivedForBuff.rhythmMaxMultiplier, rhythmMultiplier]
+  );
   cometFreqRef.current = derived.cometFreqMult;
 
   const abilityMaxCooldowns = useMemo<Record<ActiveAbilityId, number>>(
     () => ({
-      pulse: Math.max(12, Math.round(40 * derived.abilityCooldownMult)),
-      warp: Math.max(25, Math.round(90 * derived.abilityCooldownMult)),
-      surge: Math.max(40, Math.round(140 * derived.abilityCooldownMult)),
+      pulse: Math.max(10, Math.round(40 * derived.abilityCooldownMult)),
+      warp: Math.max(20, Math.round(85 * derived.abilityCooldownMult)),
+      surge: Math.max(30, Math.round(120 * derived.abilityCooldownMult)),
+      nova: Math.max(35, Math.round(120 * derived.abilityCooldownMult)),
+      eclipse: Math.max(50, Math.round(180 * derived.abilityCooldownMult)),
+      rift: Math.max(60, Math.round(240 * derived.abilityCooldownMult)),
     }),
     [derived.abilityCooldownMult]
   );
@@ -235,13 +276,13 @@ function EventHorizonGame() {
     nowMs >= state.expedition.startedAtMs + state.expedition.durationSec * 1000;
 
   // Local save writer helper
-  const performCloudSave = useCallback(
+  const performLocalSave = useCallback(
     (silent = true) => {
       const now = Date.now();
       const snapshot = { ...stateRef.current, lastSavedAtMs: now };
       persistLocalSave(snapshot, userRef.current?.id ?? null);
       dirtyRef.current = false;
-      setLastCloudSaveAtMs(now);
+      setLastLocalSaveAtMs(now);
       if (!silent) {
         pushToast('Progress Saved', 'Saved locally in your browser.', 'teal');
       }
@@ -249,15 +290,15 @@ function EventHorizonGame() {
     [pushToast]
   );
 
-  const scheduleCloudSave = useCallback(
+  const scheduleLocalSave = useCallback(
     (delayMs = 1500) => {
       dirtyRef.current = true;
       if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = window.setTimeout(() => {
-        performCloudSave(true);
+        performLocalSave(true);
       }, delayMs);
     },
-    [performCloudSave]
+    [performLocalSave]
   );
 
   // Offline check on initial boot
@@ -278,7 +319,7 @@ function EventHorizonGame() {
       const snap = { ...stateRef.current, lastSavedAtMs: now };
       persistLocalSave(snap, userRef.current?.id ?? null);
       dirtyRef.current = false;
-      setLastCloudSaveAtMs(now);
+      setLastLocalSaveAtMs(now);
     }, 5000);
 
     const flushOnHide = () => {
@@ -304,7 +345,17 @@ function EventHorizonGame() {
       lastTick = nowPerf;
       setNowMs(Date.now());
 
-      // Decay temporary buffs & ability cooldowns
+      // Decay temporary buffs, Gravity Rhythm & ability cooldowns
+      if (eclipseRef.current > 0) {
+        setEclipseLeft((v) => Math.max(0, v - dt));
+        setRhythmHeat(1);
+      } else if (rhythmHeatRef.current > 0) {
+        const curDecay = computeDerivedStats(stateRef.current, 1, 1).rhythmDecayRate;
+        setRhythmHeat((v) => (v > 0 ? Math.max(0, v - dt * curDecay) : 0));
+      }
+      if (hawkingSurgeRef.current > 0) {
+        setHawkingSurgeLeft((v) => Math.max(0, v - dt));
+      }
       if (overdriveRef.current > 0) {
         setOverdriveTimeLeft((v) => Math.max(0, v - dt));
       } else {
@@ -320,21 +371,37 @@ function EventHorizonGame() {
         setTimeWarpLeft((v) => Math.max(0, v - dt));
       }
       setAbilityCooldowns((prev) => {
-        if (prev.pulse <= 0 && prev.warp <= 0 && prev.surge <= 0) return prev;
+        if (
+          prev.pulse <= 0 &&
+          prev.warp <= 0 &&
+          prev.surge <= 0 &&
+          prev.nova <= 0 &&
+          prev.eclipse <= 0 &&
+          prev.rift <= 0
+        ) {
+          return prev;
+        }
         return {
           pulse: Math.max(0, prev.pulse - dt),
           warp: Math.max(0, prev.warp - dt),
           surge: Math.max(0, prev.surge - dt),
+          nova: Math.max(0, prev.nova - dt),
+          eclipse: Math.max(0, prev.eclipse - dt),
+          rift: Math.max(0, prev.rift - dt),
         };
       });
 
       setState((prev) => {
-        const buff =
-          (overdriveRef.current > 0 ? computeDerivedStats(prev, 1).overdriveMultiplier : 1) *
-          (cometBuffRef.current > 0 ? 3 : 1) *
-          (welcomeRef.current > 0 ? 2 : 1) *
-          (timeWarpRef.current > 0 ? 3 : 1);
-        const curDerived = computeDerivedStats(prev, buff);
+        const baseD = computeDerivedStats(prev, 1, 1);
+        const buff = baseD.challengeDisablesPassiveBuffs
+          ? 1
+          : (overdriveRef.current > 0 ? baseD.overdriveMultiplier : 1) *
+            (hawkingSurgeRef.current > 0 ? baseD.hawkingSurgeMultiplier : 1) *
+            (eclipseRef.current > 0 ? baseD.eclipseMultiplier : 1) *
+            (cometBuffRef.current > 0 ? 3 : 1) *
+            (welcomeRef.current > 0 ? 2 : 1) *
+            (timeWarpRef.current > 0 ? 3 : 1);
+        const curDerived = computeDerivedStats(prev, buff, 1);
         const earned = curDerived.aps * dt;
 
         if (earned > 0.01) {
@@ -370,6 +437,12 @@ function EventHorizonGame() {
         if (b.tier > curDerived.autoBuyMaxTier) continue;
         if (!prev.autoBuyEnabled[b.id]) continue;
         const owned = buildings[b.id] || 0;
+        if (
+          curDerived.challengeMaxUnitsPerBuilding !== null &&
+          owned >= curDerived.challengeMaxUnitsPerBuilding
+        ) {
+          continue;
+        }
         const cost = calculateBulkCost(b, owned, 1, curDerived.costDiscountMult);
         if (aether >= cost) {
           aether -= cost;
@@ -423,40 +496,100 @@ function EventHorizonGame() {
   }, []);
 
   // Handlers
-  const handleCoreClick = (isCrit: boolean, gain: number) => {
-    sound.playClick(comboFill / 100, isCrit);
+  const handleCoreClick = useCallback(
+    (isCrit: boolean, gain: number) => {
+      sound.playClick(Math.max(comboFill / 100, rhythmHeatRef.current), isCrit);
 
-    if (overdriveTimeLeft > 0) {
-      if (isCrit && derived.solarisKeystone) {
-        setOverdriveTimeLeft((t) => t + 0.6);
-      }
-    } else {
-      const bonus = isCrit && derived.solarisKeystone ? 5 : 0;
-      const nextFill = comboFill + derived.comboGainPerClick + bonus;
-      if (nextFill >= 100) {
-        // Automatically activate Accretion Surge when hitting 100%
-        setComboFill(0);
-        setOverdriveTimeLeft(derived.overdriveDurationSec);
-        sound.playComet();
-        pushToast(
-          'Accretion Surge Active',
-          `×${derived.overdriveMultiplier.toFixed(2)} for ${derived.overdriveDurationSec}s`,
-          'gold'
-        );
-      } else {
-        setComboFill(nextFill);
-      }
-    }
+      // Build Gravity Rhythm heat on every active tap
+      setRhythmHeat((h) => Math.min(1, h + (isCrit ? 0.14 : 0.085)));
 
-    dirtyRef.current = true;
-    setState((prev) => ({
-      ...prev,
-      aether: prev.aether + gain,
-      runAether: prev.runAether + gain,
-      lifetimeAether: prev.lifetimeAether + gain,
-      totalClicks: prev.totalClicks + 1,
-    }));
-  };
+      // Cooldown Siphon: critical clicks shave time off active ability cooldowns
+      if (isCrit && derived.clickCritCooldownShaveSec > 0) {
+        const shave = derived.clickCritCooldownShaveSec;
+        setAbilityCooldowns((prev) => ({
+          pulse: Math.max(0, prev.pulse - shave),
+          warp: Math.max(0, prev.warp - shave),
+          surge: Math.max(0, prev.surge - shave),
+          nova: Math.max(0, prev.nova - shave),
+          eclipse: Math.max(0, prev.eclipse - shave),
+          rift: Math.max(0, prev.rift - shave),
+        }));
+      }
+
+      if (!derived.challengeDisablesPassiveBuffs) {
+        if (overdriveTimeLeft > 0) {
+          if (isCrit && derived.solarisKeystone) {
+            setOverdriveTimeLeft((t) => t + 0.6);
+          }
+        } else {
+          const bonus = isCrit && derived.solarisKeystone ? 5 : 0;
+          const nextFill = comboFill + derived.comboGainPerClick + bonus;
+          if (nextFill >= 100) {
+            setComboFill(0);
+            setOverdriveTimeLeft(derived.overdriveDurationSec);
+            sound.playComet();
+            pushToast(
+              'Accretion Surge Active',
+              `×${derived.overdriveMultiplier.toFixed(2)} for ${derived.overdriveDurationSec}s`,
+              'gold'
+            );
+          } else {
+            setComboFill(nextFill);
+          }
+        }
+      }
+
+      dirtyRef.current = true;
+      setState((prev) => ({
+        ...prev,
+        aether: prev.aether + gain,
+        runAether: prev.runAether + gain,
+        lifetimeAether: prev.lifetimeAether + gain,
+        totalClicks: prev.totalClicks + 1,
+        totalCrits: prev.totalCrits + (isCrit ? 1 : 0),
+        highestClickGain: Math.max(prev.highestClickGain, gain),
+      }));
+    },
+    [comboFill, derived, overdriveTimeLeft, pushToast]
+  );
+
+  // Secret Ctrl+Shift+A (or Cmd+Shift+A) shortcut for Owner Admin Panel
+  useEffect(() => {
+    const onAdminKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setAdminOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onAdminKey);
+    return () => window.removeEventListener('keydown', onAdminKey);
+  }, []);
+
+  // Spacebar hotkey to click the black hole cleanly when on the Core tab
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat) return;
+      if (
+        activeTab !== 'werk' ||
+        cutsceneRef.current ||
+        settingsOpen ||
+        adminOpen ||
+        offlineReport ||
+        expeditionReport
+      ) {
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+      e.preventDefault();
+      const isCrit = hawkingSurgeRef.current > 0 ? true : Math.random() < derived.critChance;
+      const gain = derived.clickPower * (isCrit ? derived.critMultiplier : 1);
+      coreRef.current?.triggerClickVisual(isCrit, gain);
+      handleCoreClick(isCrit, gain);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, adminOpen, derived, expeditionReport, handleCoreClick, offlineReport, settingsOpen]);
 
   const handleUseAbility = (id: ActiveAbilityId) => {
     if (abilityCooldowns[id] > 0) return;
@@ -465,6 +598,10 @@ function EventHorizonGame() {
       ...prev,
       [id]: abilityMaxCooldowns[id],
     }));
+
+    // Sovereign keystone grants a free 15s Pulse echo on every non-Pulse ability cast
+    const addEchoMass =
+      id !== 'pulse' && derived.hasSovereignKeystone ? Math.round(derived.apsBase * 15) : 0;
 
     if (id === 'pulse') {
       const burst = Math.round(
@@ -480,22 +617,111 @@ function EventHorizonGame() {
         lifetimeAether: prev.lifetimeAether + burst,
       }));
       pushToast('Gravity Pulse', `+${formatNumber(burst, state.settings.numberFormat)} Mass pulled in`, 'gold');
-      scheduleCloudSave(1800);
+      scheduleLocalSave(1800);
     } else if (id === 'warp') {
-      setTimeWarpLeft((t) => (t > 0 ? t + 10 : 15));
+      const dur = Math.round(15 * derived.buffDurationMult);
+      setTimeWarpLeft((t) => (t > 0 ? t + Math.round(10 * derived.buffDurationMult) : dur));
+      if (addEchoMass > 0) {
+        setState((prev) => ({
+          ...prev,
+          aether: prev.aether + addEchoMass,
+          runAether: prev.runAether + addEchoMass,
+          lifetimeAether: prev.lifetimeAether + addEchoMass,
+        }));
+      }
       coreRef.current?.triggerSupernova();
       sound.playSkillUnlock();
-      pushToast('Time Warp Active', '×3 Mass & click speed for 15s', 'teal');
+      pushToast('Time Warp Active', `×3 Mass & click speed for ${dur}s`, 'teal');
     } else if (id === 'surge') {
-      setComboFill(0);
-      setOverdriveTimeLeft(derived.overdriveDurationSec);
+      const dur = derived.hawkingSurgeDurationSec;
+      setHawkingSurgeLeft((t) => (t > 0 ? t + Math.round(dur * 0.6) : dur));
+      if (addEchoMass > 0) {
+        setState((prev) => ({
+          ...prev,
+          aether: prev.aether + addEchoMass,
+          runAether: prev.runAether + addEchoMass,
+          lifetimeAether: prev.lifetimeAether + addEchoMass,
+        }));
+      }
       coreRef.current?.triggerSupernova();
       sound.playPrestige();
       pushToast(
-        'Hawking Surge',
-        `Accretion Boost ×${derived.overdriveMultiplier.toFixed(2)} triggered!`,
+        'Hawking Surge Active',
+        `×${derived.hawkingSurgeMultiplier} stackable Mass & 100% Crit for ${dur}s!`,
         'gold'
       );
+    } else if (id === 'nova') {
+      const burst = Math.round(
+        Math.max(500, derived.apsBase * derived.novaSecondsReward + derived.clickPower * 40) +
+          addEchoMass
+      );
+      coreRef.current?.triggerSupernova();
+      sound.playChallengeComplete();
+      dirtyRef.current = true;
+      setState((prev) => ({
+        ...prev,
+        aether: prev.aether + burst,
+        runAether: prev.runAether + burst,
+        lifetimeAether: prev.lifetimeAether + burst,
+      }));
+      pushToast(
+        'Supernova Beam',
+        `+${formatNumber(burst, state.settings.numberFormat)} Mass detonated!`,
+        'gold'
+      );
+      scheduleLocalSave(1500);
+    } else if (id === 'eclipse') {
+      const dur = derived.eclipseDurationSec;
+      setEclipseLeft((t) => (t > 0 ? t + Math.round(dur * 0.5) : dur));
+      setRhythmHeat(1);
+      if (addEchoMass > 0) {
+        setState((prev) => ({
+          ...prev,
+          aether: prev.aether + addEchoMass,
+          runAether: prev.runAether + addEchoMass,
+          lifetimeAether: prev.lifetimeAether + addEchoMass,
+        }));
+      }
+      coreRef.current?.triggerSupernova();
+      sound.playCutsceneAscension();
+      pushToast(
+        'Event Eclipse Active',
+        `×${derived.eclipseMultiplier} Mass & Max Gravity Rhythm for ${dur}s!`,
+        'teal'
+      );
+    } else if (id === 'rift') {
+      const burst = Math.round(
+        Math.max(5000, derived.apsBase * derived.riftSecondsReward) + addEchoMass
+      );
+      setState((prev) => ({
+        ...prev,
+        aether: prev.aether + burst,
+        runAether: prev.runAether + burst,
+        lifetimeAether: prev.lifetimeAether + burst,
+      }));
+      // Halve all other active ability cooldowns
+      setAbilityCooldowns((prev) => ({
+        ...prev,
+        pulse: prev.pulse * 0.5,
+        warp: prev.warp * 0.5,
+        surge: prev.surge * 0.5,
+        nova: prev.nova * 0.5,
+        eclipse: prev.eclipse * 0.5,
+      }));
+      // Spawn a guaranteed drifting comet
+      setComet({
+        id: Date.now(),
+        direction: Math.random() < 0.5 ? 'right' : 'left',
+        startOffsetPct: 18 + Math.random() * 40,
+      });
+      coreRef.current?.triggerSupernova();
+      sound.playCutsceneAscension();
+      pushToast(
+        'Quasar Rift Opened',
+        `+${formatNumber(burst, state.settings.numberFormat)} Mass, Comet spawned & CDs halved!`,
+        'teal'
+      );
+      scheduleLocalSave(1500);
     }
   };
 
@@ -523,9 +749,10 @@ function EventHorizonGame() {
         'gold'
       );
     } else if (roll < 0.85) {
-      setCometBuffTimeLeft((t) => (t > 0 ? t + 12 : 20));
+      const dur = Math.round(20 * derived.buffDurationMult);
+      setCometBuffTimeLeft((t) => (t > 0 ? t + Math.round(12 * derived.buffDurationMult) : dur));
       setState((prev) => ({ ...prev, goldenStarsClicked: prev.goldenStarsClicked + 1 }));
-      pushToast('Comet Surge', '×3 Mass & click power active!', 'teal');
+      pushToast('Comet Surge', `×3 Mass & click power for ${dur}s!`, 'teal');
     } else {
       const shardBonus = Math.max(1, Math.round(1 * derived.cometRewardMult));
       setState((prev) => ({
@@ -540,7 +767,7 @@ function EventHorizonGame() {
         'gold'
       );
     }
-    scheduleCloudSave(1800);
+    scheduleLocalSave(1800);
   };
 
   const handleBuyBuilding = (buildingId: string, quantity: number, cost: number) => {
@@ -548,17 +775,20 @@ function EventHorizonGame() {
     if (!def || quantity <= 0) return;
     setState((prev) => {
       if (prev.aether < cost) return prev;
+      const owned = prev.buildings[buildingId] || 0;
+      const cap = computeDerivedStats(prev, 1).challengeMaxUnitsPerBuilding;
+      if (cap !== null && owned + quantity > cap) return prev;
       sound.playBuy();
       return {
         ...prev,
         aether: prev.aether - cost,
         buildings: {
           ...prev.buildings,
-          [buildingId]: (prev.buildings[buildingId] || 0) + quantity,
+          [buildingId]: owned + quantity,
         },
       };
     });
-    scheduleCloudSave(2500);
+    scheduleLocalSave(2500);
   };
 
   const handleToggleAutoBuy = (buildingId: string) => {
@@ -569,7 +799,7 @@ function EventHorizonGame() {
         [buildingId]: !prev.autoBuyEnabled[buildingId],
       },
     }));
-    scheduleCloudSave(2000);
+    scheduleLocalSave(2000);
   };
 
   const handleBuyUpgrade = (upgradeId: string) => {
@@ -586,7 +816,7 @@ function EventHorizonGame() {
         upgrades: [...prev.upgrades, upgradeId],
       };
     });
-    scheduleCloudSave(1800);
+    scheduleLocalSave(1800);
   };
 
   const handleBuyAllUpgrades = () => {
@@ -608,7 +838,7 @@ function EventHorizonGame() {
       pushToast(`Bought ${added.length} upgrade${added.length > 1 ? 's' : ''}`, undefined, 'gold');
       return { ...prev, aether, upgrades: [...prev.upgrades, ...added] };
     });
-    scheduleCloudSave(1800);
+    scheduleLocalSave(1800);
   };
 
   const handleUnlockSkill = (skillId: string) => {
@@ -618,53 +848,91 @@ function EventHorizonGame() {
       const rank = getSkillRank(prev, skillId);
       if (rank >= def.maxRank || !isSkillUnlocked(prev, def)) return prev;
       const cost = getSkillCost(def, rank);
-      if (prev.shards < cost) return prev;
+      const isEssence = def.currency === 'essence';
+      if (isEssence ? prev.essence < cost : prev.shards < cost) return prev;
       sound.playSkillUnlock();
-      pushToast(`${def.name} upgraded`, `Rank ${rank + 1} / ${def.maxRank}`, 'gold');
+      pushToast(`${def.name} upgraded`, `Rank ${rank + 1} / ${def.maxRank}`, isEssence ? 'teal' : 'gold');
       return {
         ...prev,
-        shards: prev.shards - cost,
+        shards: isEssence ? prev.shards : prev.shards - cost,
+        essence: isEssence ? prev.essence - cost : prev.essence,
         skills: {
           ...prev.skills,
           [skillId]: rank + 1,
         },
       };
     });
-    scheduleCloudSave(1200);
+    scheduleLocalSave(1200);
   };
 
   const handlePrestige = () => {
-    const curDerived = computeDerivedStats(stateRef.current, 1);
+    const current = stateRef.current;
+    const curDerived = computeDerivedStats(current, 1);
     if (curDerived.pendingShards <= 0) return;
-    const next = applyPrestige(stateRef.current);
+    const completedCh = getCompletableChallenge(current);
+    const next = applyPrestige(current);
     setState(next);
-    persistLocalSave(next);
+    persistLocalSave(next, userRef.current?.id ?? null);
     setComboFill(0);
+    setRhythmHeat(0);
     setOverdriveTimeLeft(0);
-    sound.playPrestige();
-    pushToast(
-      'Collapse Complete',
-      `+${formatNumber(curDerived.pendingShards, next.settings.numberFormat)} Singularity Cores gained`,
-      'gold'
-    );
-    scheduleCloudSave(600);
+    setCometBuffTimeLeft(0);
+    setTimeWarpLeft(0);
+    setCutscene({
+      type: 'collapse',
+      rewardAmount: curDerived.pendingShards,
+      cycleNumber: next.prestigeCount,
+      completedChallengeName: completedCh?.name,
+      completedChallengeReward: completedCh?.rewardLabel,
+    });
+    sound.playCutsceneCollapse();
+    if (completedCh) {
+      sound.playChallengeComplete();
+    }
+    scheduleLocalSave(600);
   };
 
   const handleAscend = () => {
-    const curDerived = computeDerivedStats(stateRef.current, 1);
+    const current = stateRef.current;
+    const curDerived = computeDerivedStats(current, 1);
     if (curDerived.pendingEssence <= 0) return;
-    const next = applyAscension(stateRef.current);
+    const next = applyAscension(current);
     setState(next);
-    persistLocalSave(next);
+    persistLocalSave(next, userRef.current?.id ?? null);
     setComboFill(0);
+    setRhythmHeat(0);
     setOverdriveTimeLeft(0);
+    setCometBuffTimeLeft(0);
+    setTimeWarpLeft(0);
+    setCutscene({
+      type: 'ascension',
+      rewardAmount: curDerived.pendingEssence,
+      cycleNumber: next.ascensionCount,
+    });
+    sound.playCutsceneAscension();
+    scheduleLocalSave(600);
+  };
+
+  const handleStartChallenge = (challengeId: string) => {
+    const ch = CHALLENGES.find((c) => c.id === challengeId);
+    if (!ch) return;
+    const next = startChallengeRun(stateRef.current, challengeId);
+    setState(next);
+    persistLocalSave(next, userRef.current?.id ?? null);
+    setComboFill(0);
+    setRhythmHeat(0);
+    setOverdriveTimeLeft(0);
+    setCometBuffTimeLeft(0);
+    setTimeWarpLeft(0);
     sound.playPrestige();
-    pushToast(
-      'Quasar Birth Complete',
-      `+${formatNumber(curDerived.pendingEssence, next.settings.numberFormat)} Quasar Essence gained`,
-      'teal'
-    );
-    scheduleCloudSave(600);
+    pushToast(`Challenge Started: ${ch.name}`, ch.restrictionLabel, 'warn');
+    setActiveTab('werk');
+  };
+
+  const handleAbandonChallenge = () => {
+    setState((prev) => ({ ...prev, activeChallengeId: null }));
+    pushToast('Challenge Abandoned', 'Standard rules restored.', 'teal');
+    scheduleLocalSave(800);
   };
 
   const handleStartExpedition = (exp: ExpeditionDef) => {
@@ -680,7 +948,7 @@ function EventHorizonGame() {
     }));
     sound.playBuy();
     pushToast('Expedition Launched', exp.name, 'teal');
-    scheduleCloudSave(1200);
+    scheduleLocalSave(1200);
   };
 
   const handleClaimExpedition = () => {
@@ -690,7 +958,7 @@ function EventHorizonGame() {
     persistLocalSave(res.updated, userRef.current?.id ?? null);
     setExpeditionReport(res.report);
     sound.playSkillUnlock();
-    scheduleCloudSave(1000);
+    scheduleLocalSave(1000);
   };
 
   const handleClaimOffline = () => {
@@ -710,7 +978,7 @@ function EventHorizonGame() {
     }
     setOfflineReport(null);
     sound.playAchievement();
-    scheduleCloudSave(1000);
+    scheduleLocalSave(1000);
   };
 
   const handleUpdateSettings = (patch: Partial<GameSettings>) => {
@@ -721,34 +989,34 @@ function EventHorizonGame() {
         ...patch,
       },
     }));
-    scheduleCloudSave(1500);
+    scheduleLocalSave(1500);
   };
 
   const handleRegister = async (username: string, password: string) => {
-    setCloudError(null);
+    setAuthError(null);
     const res = await registerLocalAccount(username, password);
     if (!res.user) {
-      setCloudError(res.error || 'Could not create profile.');
+      setAuthError(res.error || 'Could not create profile.');
       return;
     }
     const snap = { ...stateRef.current, lastSavedAtMs: Date.now() };
     persistLocalSave(snap, res.user.id);
     setUser(res.user);
-    setLastCloudSaveAtMs(snap.lastSavedAtMs);
+    setLastLocalSaveAtMs(snap.lastSavedAtMs);
     pushToast('Profile Created', `Welcome, ${res.user.username}!`, 'teal');
   };
 
   const handleLogin = async (username: string, password: string) => {
-    setCloudError(null);
+    setAuthError(null);
     const res = await loginLocalAccount(username, password);
     if (!res.user) {
-      setCloudError(res.error || 'Invalid username or password.');
+      setAuthError(res.error || 'Invalid username or password.');
       return;
     }
     const loaded = loadLocalSave(res.user.id) || createInitialState();
     setUser(res.user);
     setState(loaded);
-    setLastCloudSaveAtMs(Date.now());
+    setLastLocalSaveAtMs(Date.now());
     const report = computeOfflineReport(loaded, Date.now());
     if (report) setOfflineReport(report);
     pushToast('Signed In', `Welcome back, ${res.user.username}!`, 'teal');
@@ -772,7 +1040,7 @@ function EventHorizonGame() {
     const imported = { ...res.state, lastSavedAtMs: Date.now() };
     setState(imported);
     persistLocalSave(imported, userRef.current?.id ?? null);
-    setLastCloudSaveAtMs(imported.lastSavedAtMs);
+    setLastLocalSaveAtMs(imported.lastSavedAtMs);
     pushToast('Save Loaded', 'Your imported progress is now active.', 'teal');
     return { ok: true };
   };
@@ -782,23 +1050,147 @@ function EventHorizonGame() {
     clearLocalSave(userRef.current?.id ?? null);
     setState(fresh);
     setComboFill(0);
+    setRhythmHeat(0);
     setOverdriveTimeLeft(0);
+    setHawkingSurgeLeft(0);
+    setEclipseLeft(0);
     setCometBuffTimeLeft(0);
     setWelcomeBoostTimeLeft(0);
     setTimeWarpLeft(0);
-    setAbilityCooldowns({ pulse: 0, warp: 0, surge: 0 });
-    setLastCloudSaveAtMs(null);
+    setAbilityCooldowns({ pulse: 0, warp: 0, surge: 0, nova: 0, eclipse: 0, rift: 0 });
+    setLastLocalSaveAtMs(null);
     pushToast('Progress Reset', 'A new cycle begins.', 'warn');
   };
 
-  const cloudButtonIcon = () => {
+  // Hidden 7-tap trigger on brand wordmark (mobile-friendly Admin access)
+  const handleTitleClick = () => {
+    const now = Date.now();
+    const ref = titleTapRef.current;
+    if (now - ref.lastMs > 1800) {
+      ref.count = 1;
+    } else {
+      ref.count += 1;
+    }
+    ref.lastMs = now;
+    if (ref.count >= 7) {
+      ref.count = 0;
+      setAdminOpen(true);
+      return;
+    }
+    setActiveTab('werk');
+  };
+
+  // Owner Admin actions
+  const adminAddMass = (amount: number) => {
+    setState((prev) => ({
+      ...prev,
+      aether: prev.aether + amount,
+      runAether: prev.runAether + amount,
+      lifetimeAether: prev.lifetimeAether + amount,
+    }));
+    scheduleLocalSave(400);
+  };
+
+  const adminAddShards = (amount: number) => {
+    setState((prev) => ({
+      ...prev,
+      shards: prev.shards + amount,
+      totalShards: prev.totalShards + amount,
+    }));
+    scheduleLocalSave(400);
+  };
+
+  const adminAddEssence = (amount: number) => {
+    setState((prev) => ({
+      ...prev,
+      essence: prev.essence + amount,
+      totalEssence: prev.totalEssence + amount,
+    }));
+    scheduleLocalSave(400);
+  };
+
+  const adminResetCooldowns = () => {
+    setAbilityCooldowns({ pulse: 0, warp: 0, surge: 0, nova: 0, eclipse: 0, rift: 0 });
+    pushToast('Admin', 'All cooldowns reset.', 'teal');
+  };
+
+  const adminSpawnComet = () => {
+    setComet({
+      id: Date.now(),
+      direction: Math.random() < 0.5 ? 'right' : 'left',
+      startOffsetPct: 18 + Math.random() * 40,
+    });
+    setAdminOpen(false);
+  };
+
+  const adminInstantExpedition = () => {
+    setState((prev) =>
+      prev.expedition
+        ? { ...prev, expedition: { ...prev.expedition, startedAtMs: Date.now() - prev.expedition.durationSec * 1000 } }
+        : prev
+    );
+    pushToast('Admin', 'Active expedition ready to claim.', 'teal');
+  };
+
+  const adminAddAllBuildings = (count: number) => {
+    setState((prev) => {
+      const nextB = { ...prev.buildings };
+      for (const b of BUILDINGS) {
+        nextB[b.id] = (nextB[b.id] || 0) + count;
+      }
+      return { ...prev, buildings: nextB };
+    });
+    scheduleLocalSave(400);
+  };
+
+  const adminUnlockAllUpgrades = () => {
+    setState((prev) => ({ ...prev, upgrades: UPGRADES.map((u) => u.id) }));
+    scheduleLocalSave(400);
+  };
+
+  const adminUnlockAllRelics = () => {
+    setState((prev) => ({ ...prev, relics: RELICS.map((r) => r.id) }));
+    scheduleLocalSave(400);
+  };
+
+  const adminUnlockAllAchievements = () => {
+    setState((prev) => ({ ...prev, achievements: ACHIEVEMENTS.map((a) => a.id) }));
+    scheduleLocalSave(400);
+  };
+
+  const adminUnlockAllChallenges = () => {
+    setState((prev) => ({ ...prev, completedChallenges: CHALLENGES.map((c) => c.id), activeChallengeId: null }));
+    scheduleLocalSave(400);
+  };
+
+  const adminMaxAllSkills = () => {
+    setState((prev) => {
+      const nextSkills: Record<string, number> = {};
+      for (const s of SKILLS) nextSkills[s.id] = s.maxRank;
+      return { ...prev, skills: nextSkills };
+    });
+    scheduleLocalSave(400);
+  };
+
+  const adminPreviewCutscene = (type: 'collapse' | 'ascension') => {
+    setAdminOpen(false);
+    setCutscene({
+      type,
+      rewardAmount: type === 'collapse' ? Math.max(1, derived.pendingShards || 42) : Math.max(1, derived.pendingEssence || 5),
+      cycleNumber: type === 'collapse' ? Math.max(1, state.prestigeCount + 1) : Math.max(1, state.ascensionCount + 1),
+    });
+    if (type === 'collapse') sound.playCutsceneCollapse();
+    else sound.playCutsceneAscension();
+  };
+
+  const accountButtonIcon = () => {
     if (user) {
       return <Save className="w-3.5 h-3.5 text-[#56b4d3]" />;
     }
     return <UserCircle2 className="w-3.5 h-3.5" />;
   };
 
-  const cloudButtonLabel = user ? user.username : 'Account';
+  const accountButtonLabel = user ? user.username : 'Account';
 
   return (
     <ErrorBoundary>
@@ -832,7 +1224,7 @@ function EventHorizonGame() {
             {/* Zone 1: Single-line Brand Wordmark */}
             <button
               type="button"
-              onClick={() => setActiveTab('werk')}
+              onClick={handleTitleClick}
               className="font-display text-lg sm:text-xl font-semibold tracking-wide text-[#f2be6b] whitespace-nowrap shrink-0"
             >
               Black Hole Incremental
@@ -871,14 +1263,14 @@ function EventHorizonGame() {
               })}
             </nav>
 
-            {/* Zone 3: Single Cloud Account Action */}
+            {/* Zone 3: Local Account Action */}
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
               className="px-4 py-2 rounded-lg bg-[#131c2b] border border-white/15 hover:border-[#d4a24c]/55 text-xs font-medium text-[#f4efe6] inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
             >
-              {cloudButtonIcon()}
-              <span>{cloudButtonLabel}</span>
+              {accountButtonIcon()}
+              <span>{accountButtonLabel}</span>
             </button>
           </div>
 
@@ -957,7 +1349,11 @@ function EventHorizonGame() {
                   derived={derived}
                   numberFormat={state.settings.numberFormat}
                   comboFill={comboFill}
+                  rhythmHeat={rhythmHeat}
+                  rhythmMultiplier={eclipseLeft > 0 ? derived.rhythmMaxMultiplier : rhythmMultiplier}
                   overdriveTimeLeft={overdriveTimeLeft}
+                  hawkingSurgeLeft={hawkingSurgeLeft}
+                  eclipseLeft={eclipseLeft}
                   cometBuffTimeLeft={cometBuffTimeLeft}
                   welcomeBoostTimeLeft={welcomeBoostTimeLeft}
                   timeWarpLeft={timeWarpLeft}
@@ -968,6 +1364,7 @@ function EventHorizonGame() {
                   onCoreClick={handleCoreClick}
                   onUseAbility={handleUseAbility}
                   onOpenPrestige={() => setActiveTab('prestige')}
+                  onOpenSkillTree={() => setActiveTab('skilltree')}
                 />
               </div>
 
@@ -1009,6 +1406,8 @@ function EventHorizonGame() {
               numberFormat={state.settings.numberFormat}
               onPrestige={handlePrestige}
               onAscend={handleAscend}
+              onStartChallenge={handleStartChallenge}
+              onAbandonChallenge={handleAbandonChallenge}
               onOpenSkillTree={() => setActiveTab('skilltree')}
             />
           )}
@@ -1029,7 +1428,7 @@ function EventHorizonGame() {
               user={user}
               state={state}
               numberFormat={state.settings.numberFormat}
-              authError={cloudError}
+              authError={authError}
               onRegister={handleRegister}
               onLogin={handleLogin}
               onSignOut={handleSignOut}
@@ -1096,17 +1495,49 @@ function EventHorizonGame() {
           <AccountSettingsModal
             user={user}
             state={state}
-            lastSaveAtMs={lastCloudSaveAtMs}
-            authError={cloudError}
+            lastSaveAtMs={lastLocalSaveAtMs}
+            authError={authError}
             settings={state.settings}
             onClose={() => setSettingsOpen(false)}
             onRegister={handleRegister}
             onLogin={handleLogin}
             onSignOut={handleSignOut}
-            onSaveNow={() => performCloudSave(false)}
+            onSaveNow={() => performLocalSave(false)}
             onImportSave={handleImportSave}
             onUpdateSettings={handleUpdateSettings}
             onHardReset={handleHardReset}
+          />
+        )}
+
+        {cutscene && (
+          <RebirthCutscene
+            data={cutscene}
+            numberFormat={state.settings.numberFormat}
+            onComplete={() => setCutscene(null)}
+          />
+        )}
+
+        {adminOpen && (
+          <AdminPanel
+            state={state}
+            unlocked={adminUnlocked}
+            numberFormat={state.settings.numberFormat}
+            onUnlock={() => setAdminUnlocked(true)}
+            onLock={() => setAdminUnlocked(false)}
+            onClose={() => setAdminOpen(false)}
+            onAddMass={adminAddMass}
+            onAddShards={adminAddShards}
+            onAddEssence={adminAddEssence}
+            onResetCooldowns={adminResetCooldowns}
+            onSpawnComet={adminSpawnComet}
+            onInstantExpedition={adminInstantExpedition}
+            onAddAllBuildings={adminAddAllBuildings}
+            onUnlockAllUpgrades={adminUnlockAllUpgrades}
+            onUnlockAllRelics={adminUnlockAllRelics}
+            onUnlockAllAchievements={adminUnlockAllAchievements}
+            onUnlockAllChallenges={adminUnlockAllChallenges}
+            onMaxAllSkills={adminMaxAllSkills}
+            onPreviewCutscene={adminPreviewCutscene}
           />
         )}
       </div>

@@ -74,16 +74,23 @@ export function GeneratorsPanel({
           const owned = state.buildings[b.id] || 0;
           const isUnlocked = state.lifetimeAether >= b.unlockAtAether || owned > 0;
           const out = derived.buildingOutputs[b.id];
+          const maxCap = derived.challengeMaxUnitsPerBuilding;
+          const atCap = maxCap !== null && owned >= maxCap;
+          const remainingCap = maxCap !== null ? Math.max(0, maxCap - owned) : null;
 
           const qtyInfo =
             buyMode === 'max'
-              ? calculateMaxAffordable(state.aether, b, owned, derived.costDiscountMult)
-              : {
-                  count: buyMode,
-                  cost: calculateBulkCost(b, owned, buyMode, derived.costDiscountMult),
-                };
+              ? calculateMaxAffordable(state.aether, b, owned, derived.costDiscountMult, maxCap)
+              : (() => {
+                  const qty =
+                    remainingCap !== null ? Math.min(buyMode, remainingCap) : buyMode;
+                  return {
+                    count: qty,
+                    cost: qty > 0 ? calculateBulkCost(b, owned, qty, derived.costDiscountMult) : 0,
+                  };
+                })();
 
-          const canAfford = qtyInfo.count > 0 && state.aether >= qtyInfo.cost;
+          const canAfford = !atCap && qtyInfo.count > 0 && state.aether >= qtyInfo.cost;
           const sharePct =
             derived.apsBase > 0 && out.total > 0 ? (out.total / derived.apsBase) * 100 : 0;
 
@@ -148,7 +155,7 @@ export function GeneratorsPanel({
                         {b.name}
                       </h3>
                       <span className="font-mono-num text-xs text-[#e8be6c]">
-                        {owned}×
+                        {owned}×{maxCap !== null ? ` / ${maxCap}` : ''}
                       </span>
                       {out.milestoneMult > 1 && (
                         <span className="font-mono-num text-xs text-[#56b4d3]">
@@ -205,14 +212,16 @@ export function GeneratorsPanel({
                     }`}
                   >
                     <div className="text-[11px] font-semibold leading-tight">
-                      {buyMode === 'max'
-                        ? qtyInfo.count > 0
-                          ? `Buy (+${qtyInfo.count})`
-                          : 'Buy (+1)'
-                        : `Buy (+${qtyInfo.count})`}
+                      {atCap
+                        ? 'Cap Reached'
+                        : buyMode === 'max'
+                          ? qtyInfo.count > 0
+                            ? `Buy (+${qtyInfo.count})`
+                            : 'Buy (+1)'
+                          : `Buy (+${qtyInfo.count})`}
                     </div>
                     <div className="font-mono-num text-xs font-semibold leading-tight mt-0.5">
-                      {formatNumber(qtyInfo.cost, numberFormat)}
+                      {atCap ? `Max ${maxCap}` : formatNumber(qtyInfo.cost, numberFormat)}
                     </div>
                   </button>
                 </div>
